@@ -28,7 +28,10 @@ const clipSearch = byId("clip-search");
 const favoritesFilter = byId("favorites");
 const unwatchedFilter = byId("unwatched");
 const potentialFilter = byId("potential-favorites");
-const statusFilters = new Map([["favorites", favoritesFilter], ["unwatched", unwatchedFilter], ["potential", potentialFilter]]);
+const duplicatesFilter = byId("duplicates");
+const compilationPicksFilter = byId("compilation-picks");
+const statusFilters = new Map([["favorites", favoritesFilter], ["unwatched", unwatchedFilter], ["potential", potentialFilter],
+    ["compilation", compilationPicksFilter], ["duplicates", duplicatesFilter]]);
 const frequencySelect = byId("frequency");
 const sideSelects = [byId("clip-side"), byId("radar-side")];
 const pointSelect = byId("point");
@@ -429,9 +432,32 @@ function renderClipTitle(clip) {
     scoreBlock.hidden = score === undefined;
     if (score === undefined) return;
     scoreBlock.classList.toggle("is-potential", isPotential(clip));
-    scoreBlock.title = potentialPoints(clip);
+    scoreBlock.classList.toggle("is-top", isPotential(clip) && clip.potentialTier === 1);
+    scoreBlock.querySelector(".clip-score-label").textContent = potentialTierLabel(clip) ?? "Score";
+    scoreBlock.title = [potentialTierLabel(clip) && `${potentialTierLabel(clip)} favori`, potentialPoints(clip)]
+        .filter(Boolean).join(" · ");
     byId("clip-score-value").textContent = score;
     byId("clip-score-fill").style.width = `${Math.min(100, Math.max(0, score))}%`;
+}
+
+function renderClipMeta(clip) {
+    const meta = byId("clip-meta");
+    meta.textContent = [library && clip.player, sideLabel(clip), `round ${clip.round}`,
+        `${clip.duration.toLocaleString("fr-FR")} s${clip.estimated ? " · fin estimée" : ""}`].filter(Boolean).join(" · ");
+    const badge = frequencyBadge(clip, true);
+    if (badge) meta.append(" · ", badge);
+    const effect = effectLabel(clip);
+    if (effect) meta.append(` · ${effect}`);
+    const twin = favoriteTwin(clip) ?? clip.duplicateClips?.[0];
+    if (twin) {
+        const link = document.createElement("button");
+        link.type = "button";
+        link.className = "duplicate-link";
+        link.textContent = `Doublon${twin.favorite ? " ★" : ""} · ${twin.player} R${twin.round}`;
+        link.title = `Ouvrir le doublon${twin.favorite ? " en favori" : ""} : ${duplicateLabel(twin)}`;
+        link.addEventListener("click", () => selectClip(twin, true));
+        meta.append(" · ", link);
+    }
 }
 
 function selectClip(clip, autoplay = false) {
@@ -462,10 +488,7 @@ function selectClip(clip, autoplay = false) {
             detail.textContent = "Aucun clip pour ce filtre.";
             byId("clip-meta").textContent = "";
         } else {
-            byId("clip-meta").textContent = [library && clip.player, sideLabel(clip), `round ${clip.round}`,
-                `${clip.duration.toLocaleString("fr-FR")} s${clip.estimated ? " · fin estimée" : ""}`].filter(Boolean).join(" · ");
-            const badge = frequencyBadge(clip, true);
-            if (badge) byId("clip-meta").append(" · ", badge);
+            renderClipMeta(clip);
             detail.textContent = "Clip préparé. Le rendu vidéo est encore à faire.";
         }
     }
@@ -1010,8 +1033,41 @@ async function markWatched(clip, badge) {
     }
 }
 
-function isPotential(clip) {
-    return clip?.potentialScore > 0 && !clip.favorite && !clip.potentialDismissed;
+function compareDuplicates(a, b) {
+    return a.duplicateGroup.localeCompare(b.duplicateGroup) || Number(b.favorite) - Number(a.favorite)
+        || clipId(a).localeCompare(clipId(b));
+}
+
+function duplicateLabel(clip) {
+    return `${calloutName(clip, currentMatch)} · ${clip.player} · R${clip.round} · ${clip.source}`;
+}
+
+function potentialTierLabel(clip) {
+    return isPotential(clip) ? potentialTierLabels[clip.potentialTier] : undefined;
+}
+
+function markCompilationPick(line, clip) {
+    let badge = line.querySelector(".pick-badge");
+    if (!isCompilationPick(clip)) {
+        badge?.remove();
+        return;
+    }
+    if (!badge) {
+        badge = document.createElement("small");
+        badge.className = "pick-badge";
+        badge.textContent = "Compil";
+        const favorite = line.querySelector(".favorite-badge");
+        if (favorite) favorite.after(badge);
+        else line.append(badge);
+    }
+    badge.title = ["Pour compilation", effectLabel(clip)].filter(Boolean).join(" · ");
+}
+
+function markPotential(points, clip) {
+    points.classList.toggle("is-potential", isPotential(clip));
+    points.classList.toggle("is-top", isPotential(clip) && clip.potentialTier === 1);
+    points.title = [potentialTierLabel(clip) && `${potentialTierLabel(clip)} favori`, `Score ${potentialPoints(clip)}`]
+        .filter(Boolean).join(" · ");
 }
 
 function potentialPoints(clip) {
@@ -1030,6 +1086,7 @@ function clipSortMode() {
 }
 
 function clipComparator() {
+    if (activeStatusFilters.has("duplicates")) return compareDuplicates;
     if (clipSortMode() === "points") return comparePotential;
     if (library) return (a, b) => a.round - b.round;
 }
@@ -1049,7 +1106,8 @@ function syncReviewButtons() {
 
 async function reviewClip(button, updates) {
     const clip = selected;
-    if (!clip?.exportId || reviewPending.has(clip)) return;
+    if (!clip?.exportId || reviewPending.has(clip)) return false;
+    let saved = false;
     const wasFocused = document.activeElement === button;
     reviewPending.add(clip);
     syncReviewButtons();
@@ -1064,8 +1122,10 @@ async function reviewClip(button, updates) {
         const next = advance ? visible[adjacentRowIndex(1)] ?? visible[adjacentRowIndex(-1)] : selected;
         clip.favorite = state.favorite === true;
         clip.potentialDismissed = state.potentialDismissed === true;
+        saved = true;
         if (selected === clip) renderClipTitle(clip);
         const leavesFilter = (activeStatusFilters.has("favorites") && !clip.favorite)
+            || (activeStatusFilters.has("compilation") && !isCompilationPick(clip))
             || (potentialOnly && !isPotential(clip));
         if (leavesFilter && (advance || filtered.includes(clip))) {
             const scroll = list.scrollTop;
@@ -1078,11 +1138,16 @@ async function reviewClip(button, updates) {
             renderClips(undefined, selected);
             syncAddress(true);
         } else {
-            const row = clipRowAt(visible.indexOf(clip));
-            if (row) {
-                row.querySelector(".favorite-badge").hidden = !clip.favorite;
-                row.querySelector(".clip-points")?.classList.toggle("is-potential", isPotential(clip));
+            // A starred clip also takes the potential mark off its duplicates.
+            for (const item of [clip, ...(clip.duplicateClips ?? [])]) {
+                const row = clipRowAt(visible.indexOf(item));
+                if (!row) continue;
+                row.querySelector(".favorite-badge").hidden = !item.favorite;
+                markCompilationPick(row.querySelector(".clip-line"), item);
+                const points = row.querySelector(".clip-points");
+                if (points) markPotential(points, item);
             }
+            if (selected === clip) renderClipMeta(clip);
         }
     } catch (error) {
         showClipStateError(error);
@@ -1094,9 +1159,44 @@ async function reviewClip(button, updates) {
             (button.hidden ? activeFilter ?? favoriteButton : button).focus();
         }
     }
+    return saved;
 }
 
-favoriteButton.addEventListener("click", () => reviewClip(favoriteButton, { favorite: !selected?.favorite }));
+const duplicateFavoriteDialog = byId("confirm-duplicate-favorite");
+let duplicateFavoriteChoice;
+
+favoriteButton.addEventListener("click", () => {
+    const twin = !selected?.favorite && favoriteTwin(selected);
+    if (!twin) {
+        reviewClip(favoriteButton, { favorite: !selected?.favorite });
+        return;
+    }
+    duplicateFavoriteChoice = { clip: selected, twin };
+    byId("duplicate-favorite-description").textContent = `Favori actuel : ${duplicateLabel(twin)}`;
+    duplicateFavoriteDialog.returnValue = "cancel";
+    duplicateFavoriteDialog.showModal();
+});
+
+duplicateFavoriteDialog.addEventListener("close", async () => {
+    const choice = duplicateFavoriteChoice;
+    duplicateFavoriteChoice = undefined;
+    if (duplicateFavoriteDialog.returnValue !== "replace" || !choice || selected !== choice.clip) return;
+    // Star the new clip first so a failure never leaves the throw without a favorite.
+    if (!await reviewClip(favoriteButton, { favorite: true })) return;
+    const others = choice.clip.duplicateClips.filter((other) => other.favorite);
+    try {
+        for (const other of others) {
+            await request("/api/clip-state", { ...clipReference(other), favorite: false });
+            other.favorite = false;
+        }
+    } catch (error) {
+        showClipStateError(error);
+    }
+    const scroll = list.scrollTop;
+    renderClips(undefined, undefined, selected);
+    list.scrollTop = scroll;
+    renderClipMeta(selected);
+});
 dismissPotentialButton.addEventListener("click", () => {
     if (isPotential(selected)) reviewClip(dismissPotentialButton, { potentialDismissed: true });
 });
@@ -1112,6 +1212,7 @@ function renderClips(deletion, playingClip, preferred = selected, restoreGroupId
     const frequency = frequencySelect?.value;
     const query = clipSearch?.value.trim().toLocaleLowerCase("fr");
     const potentialOnly = activeStatusFilters.has("potential");
+    rankPotentials(currentMatch);
     // Les compteurs des types suivent les autres filtres, sans tenir compte du type choisi.
     const counts = new Map([["all", 0]]);
     filtered = [];
@@ -1120,6 +1221,8 @@ function renderClips(deletion, playingClip, preferred = selected, restoreGroupId
             && (!frequency || throwFrequency(clip)?.category === frequency)
             && (!activeStatusFilters.has("favorites") || clip.favorite)
             && (!activeStatusFilters.has("unwatched") || !clip.watched)
+            && (!activeStatusFilters.has("duplicates") || clip.duplicateClips?.length)
+            && (!activeStatusFilters.has("compilation") || isCompilationPick(clip))
             && (!potentialOnly || isPotential(clip)))) continue;
         counts.set("all", counts.get("all") + 1);
         counts.set(clip.kind, (counts.get(clip.kind) ?? 0) + 1);
@@ -1169,6 +1272,8 @@ function renderClipPage(page) {
         empty.textContent = "Aucun clip pour ces filtres.";
         if (activeStatusFilters.has("unwatched")) empty.textContent = "Aucun clip à traiter pour ces filtres.";
         if (activeStatusFilters.has("favorites")) empty.textContent = "Aucun favori pour ces filtres.";
+        if (activeStatusFilters.has("duplicates")) empty.textContent = "Aucun doublon pour ces filtres.";
+        if (activeStatusFilters.has("compilation")) empty.textContent = "Aucun clip pour compilation avec ces filtres.";
         if (activeStatusFilters.has("potential")) {
             empty.textContent = activeStatusFilters.has("unwatched")
                 ? "Aucun potentiel favori à traiter pour ces filtres."
@@ -1216,6 +1321,14 @@ function renderClipPage(page) {
             favorite.title = "Favori";
             favorite.hidden = !clip.favorite;
             line.append(favorite);
+            markCompilationPick(line, clip);
+            if (clip.duplicateClips?.length) {
+                const duplicate = document.createElement("small");
+                duplicate.className = "duplicate-badge";
+                duplicate.textContent = "Doublon";
+                duplicate.title = `Même lancer que ${clip.duplicateClips.length} autre${clip.duplicateClips.length > 1 ? "s" : ""} clip${clip.duplicateClips.length > 1 ? "s" : ""}`;
+                line.append(duplicate);
+            }
         }
         if (badge) line.append(badge);
         const source = document.createElement("small");
@@ -1230,9 +1343,8 @@ function renderClipPage(page) {
         if (score !== undefined) {
             const points = document.createElement("span");
             points.className = "clip-points";
-            points.classList.toggle("is-potential", isPotential(clip));
+            markPotential(points, clip);
             points.textContent = score;
-            points.title = `Score ${potentialPoints(clip)}`;
             row.append(points);
         }
         row.addEventListener("click", () => {
@@ -1785,6 +1897,7 @@ if (library) {
         importButton.hidden = false;
         importButton.addEventListener("click", () => navigation.openImport("clips"));
     }
+    linkDuplicates(catalogue);
     indexThrowFilters();
     if (navigation) window.restoreLibraryAddress = restoreLibraryAddress;
     else window.addEventListener("popstate", restoreLibraryAddress);
@@ -1908,6 +2021,10 @@ deleteDialog.addEventListener("close", async () => {
         playbackIndex -= playbackHistory.slice(0, playbackIndex + 1).filter((item) => item === clip).length;
         playbackHistory = playbackHistory.filter((item) => item !== clip);
         map.clips = map.clips.filter((item) => item !== clip);
+        for (const other of clip.duplicateClips ?? []) {
+            other.duplicateClips = other.duplicateClips.filter((item) => item !== clip);
+            if (!other.duplicateClips.length) delete other.duplicateGroup;
+        }
         indexThrowFilters();
         renderThrowFilters();
         if (!map.clips.length && !map.throwIndex) {

@@ -462,6 +462,8 @@ async function loadHistory() {
         cards.clear();
         byId("comp-grid").replaceChildren(...compilations.map(createCard));
         renderSummary();
+        // Suggestions skip what was already published.
+        renderCompilationSuggestions();
         return data.job;
     } catch (error) {
         byId("comp-history-status").hidden = false;
@@ -475,8 +477,10 @@ const catalogueScript = document.createElement("script");
 catalogueScript.src = "/library/catalogue.js";
 catalogueScript.addEventListener("load", () => {
     catalogue = window.utilityCatalogue ?? { matches: [] };
+    linkDuplicates(catalogue);
     byId("comp-draft-empty").textContent = emptyText;
     renderDraft();
+    renderCompilationSuggestions();
 });
 catalogueScript.addEventListener("error", () => {
     byId("comp-draft-empty").textContent = "La vidéothèque n’a pas pu être chargée.";

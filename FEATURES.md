@@ -33,6 +33,9 @@ CS2 Utilities is a local, browser-based application for turning Counter-Strike 2
 - Play clips in the browser and inspect their player, round, utility type, callout, and available throw information.
 - Filter clips by utility type, round, frequency, favorites, or unwatched status. Favorites and unwatched are mutually exclusive. Each utility type shows how many clips match the other filters.
 - Mark clips as favorites; opening a clip marks it as watched. These states are saved locally.
+- Suggest potential favorites on two levels per map: very probable (best 10 % of open clips) and possible (up to 35 %). A duplicate of a favorite is never suggested.
+- Treat two throws as duplicates when both the launch and the activation fall within a 2 m cube. The **Doublons** filter groups the remaining duplicates, the clip details link to the other clip, and starring a duplicate of a favorite asks to replace that favorite.
+- Tag **Pour compilation** the good lineups (favorite or very probable) that affected enemies: blinded at least 1 s, 5 HP of damage, or a kill helped by the utility; any good smoke lineup qualifies. The effect is saved at import and can be computed for older demos with `favorite_throw_context.py`.
 - Use keyboard shortcuts: **F** toggles the selected clip's favorite state, **N** moves forward, and **B** moves backward through clip navigation.
 - Delete a selected clip after confirmation. Its MP4 and thumbnail are removed and the library and radar update accordingly; its throw positions are retained for duplicate detection.
 - On a wide screen, the list, the player and the radar each scroll on their own so the library fits in the window.

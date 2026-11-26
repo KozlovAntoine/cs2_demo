@@ -40,6 +40,25 @@
 .comp-status:empty { display: none; }
 .comp-status.is-error { color: var(--danger); }
 
+/* Suggestions */
+.comp-suggestions { margin-bottom: 28px; }
+.sugg-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
+.sugg-filters select, .sugg-add {
+  min-height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--surface); color: inherit; font: inherit; font-size: .8rem;
+}
+.sugg-hint { margin: -4px 0 12px; }
+.sugg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
+.sugg-card { display: grid; gap: 10px; align-content: start; padding: 12px 14px 14px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--panel); }
+.sugg-heading h3 { margin: 0; font-size: .92rem; font-weight: 600; line-height: 1.35; }
+.sugg-heading p { margin-top: 2px; font-size: .78rem; }
+.sugg-list { max-height: none; }
+.sugg-list li { grid-template-columns: 22px 64px minmax(0, 1fr) auto; }
+.sugg-list img { width: 64px; }
+.sugg-list .zone-button { width: 28px; min-height: 28px; padding: 0; font-size: .8rem; }
+.sugg-add { width: 100%; }
+.sugg-more { display: block; margin: 14px auto 0; }
+
 /* Historique */
 .comp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
 .comp-card { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--panel); }

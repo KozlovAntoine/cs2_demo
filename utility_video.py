@@ -21,7 +21,7 @@ from cs2_crosshair import CROSSHAIR_COMMANDS, standard_crosshair
 from csdm_capture_pause import shorten_capture_pause
 from demo_imports import demo_fingerprint, read_demo_imports, record_demo_import
 from enemy_pov import assign_enemy_pov, clip_povs, recorded_parts
-from favorite_throw_context import extract_context
+from favorite_throw_context import cache_context, extract_context
 from grenade_data import KINDS, UTILITY_KINDS, read_clips
 from job_control import JobCancelled, check_job_cancelled, current_control, job_checkpoint
 from job_log import current_job_log, log_command_output
@@ -708,7 +708,8 @@ def export_demos(args, source, installation, out, work, update, on_import, on_pr
     def analyze(demo):
         if demo in analyses:
             return analyses.pop(demo)
-        contexts = {} if selective else None
+        # Kept for every import: the score and the compilation tag read it from the library later.
+        contexts = None if args.prepare else {}
         result = analyze_demo(installation, demo, args.type if args.prepare else "all", work,
                               replay_output=None if args.prepare else out.parent, contexts=contexts,
                               keep_demo=getattr(args, "keep_demo", False), enemy_pov=enemy_pov)
@@ -865,6 +866,9 @@ def export_demos(args, source, installation, out, work, update, on_import, on_pr
                 update("Export", f"Démo {progress} · {demo.name} · {len(clips)}/{expected} clips conservés.")
             for clip in clips:
                 record_throw_usage(out, Path(clip["video"]).name, checksum, occurrences[id(clip)])
+            if contexts and clips:
+                cache_context(out.parent, demo.name, {f"{out.name}/{Path(clip['video']).name}": contexts[id(clip)]
+                                                      for clip in clips if id(clip) in contexts})
         else:
             update("Préparation", f"Configuration : {config}")
         for clip in clips:

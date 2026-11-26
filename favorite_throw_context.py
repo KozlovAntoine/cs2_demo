@@ -9,11 +9,15 @@ from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
 from clip_library import playable_matches, published_catalogues
+from enemy_pov import SIDES, damage_candidates, damage_victims, flash_candidates, flash_victims, read_kills
 from grenade_data import KINDS, point, unpack
 
 
 CONTEXT_FOLDER = ".favorite-throw-context"
-CONTEXT_VERSION = 1
+# Version 2 adds the effect on enemies, counted like the enemy POV: blinded at least 1 s, or 5 HP of damage,
+# or killed with the utility's help. Version 1 files stay readable for the favorite score.
+CONTEXT_VERSION = 2
+READABLE_VERSIONS = (1, 2)
 
 
 def demo_clips(output):
@@ -46,6 +50,7 @@ def extract_context(folder, demo, clips):
     for row in rows("players_flashed"):
         if row[5] != row[9]:
             flash[row[1], int(row[0]), row[7]] += float(row[2])
+    flashes, damages, kills = flash_victims(folder, demo), damage_victims(folder, demo), read_kills(folder, demo)
 
     throws = defaultdict(list)
     for row in rows("grenade_positions"):
@@ -86,18 +91,44 @@ def extract_context(folder, demo, clips):
             result["enemyBlind"] = flash[round_number, clip["activationTick"], steam_id]
         if clip["kind"] in ("he", "molo"):
             result["enemyDamage"] = damage[round_number, grenade, steam_id]
+        thrower = {"kind": clip["kind"], "activationTick": clip["activationTick"], "steamId": steam_id,
+                   "side": SIDES.get(side)}
+        if clip["kind"] == "flash" and not clip["estimated"]:
+            victims = flash_candidates(thrower, flashes, kills, tick_rate)
+        elif clip["kind"] in ("he", "molo"):
+            victims = damage_candidates(thrower, damages, kills, tick_rate)
+        else:
+            victims = None
+        if victims is not None:
+            result["effectEnemies"] = len(victims)
+            result["effectKills"] = sum(victim["kill"] is not None for victim in victims)
         context[key] = result
     return context
 
 
+def read_cached_context(output, name):
+    """The clips' context saved for one demo, with its version, or (None, {})."""
+    try:
+        data = json.loads((output / CONTEXT_FOLDER / f"{Path(name).stem.casefold()}.json").read_text(encoding="utf-8"))
+        if data.get("version") in READABLE_VERSIONS and isinstance(data.get("clips"), dict):
+            return data["version"], data["clips"]
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None, {}
+
+
 def cache_context(output, name, context):
+    version, cached = read_cached_context(output, name)
+    if version == CONTEXT_VERSION:
+        # Another export of the same demo keeps the clips it already described.
+        context = {**cached, **context}
     directory = output / CONTEXT_FOLDER
     directory.mkdir(exist_ok=True)
     temporary = directory / f".{uuid4().hex}.tmp"
     try:
         temporary.write_text(json.dumps({"version": CONTEXT_VERSION, "clips": context},
                                         separators=(",", ":")) + "\n", encoding="utf-8")
-        temporary.replace(directory / f"{Path(name).stem}.json")
+        temporary.replace(directory / f"{Path(name).stem.casefold()}.json")
     finally:
         temporary.unlink(missing_ok=True)
 

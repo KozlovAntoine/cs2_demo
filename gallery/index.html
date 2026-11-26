@@ -38,6 +38,8 @@
             <button id="favorites" type="button" aria-pressed="false" hidden>Favoris</button>
             <button id="unwatched" type="button" aria-pressed="false" hidden>À traiter</button>
             <button id="potential-favorites" type="button" aria-pressed="false" hidden>Potentiel favori</button>
+            <button id="compilation-picks" type="button" aria-pressed="false" title="Favori ou très probable favori, avec un effet sur les ennemis (smoke : la lineup suffit)" hidden>Pour compilation</button>
+            <button id="duplicates" type="button" aria-pressed="false" title="Même lancer et même activation à 2 m près" hidden>Doublons</button>
             <label id="frequency-control" for="frequency" hidden>Fréquence <select id="frequency"><option value="">Toutes</option></select></label>
             <label for="round">Round <select id="round"></select></label>
             <label for="clip-side">Côté <select id="clip-side">
@@ -274,6 +276,17 @@
         <p id="callout-status" role="status"></p>
       </div>
     </div>
+  </dialog>
+  <dialog id="confirm-duplicate-favorite" aria-labelledby="duplicate-favorite-title">
+    <form method="dialog">
+      <h2 id="duplicate-favorite-title">Ce lancer est déjà en favori</h2>
+      <p id="duplicate-favorite-description"></p>
+      <p>Même lancer et même activation à 2 m près. Remplacer garde un seul favori : celui-ci.</p>
+      <div class="dialog-actions">
+        <button value="cancel" autofocus>Annuler</button>
+        <button class="favorite-button" value="replace">Remplacer l’ancien favori</button>
+      </div>
+    </form>
   </dialog>
   <dialog id="confirm-delete" aria-labelledby="delete-title">
     <form method="dialog">

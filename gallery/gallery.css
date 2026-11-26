@@ -216,9 +216,14 @@ dialog .delete-clip { border-color: #5a3434; background: #2a181b; }
 .clip-source { display: block; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .clip-points { color: var(--faint); font-family: var(--mono); font-size: 13px; font-variant-numeric: tabular-nums; }
 .clip-points.is-potential { color: var(--soft); }
+.clip-points.is-top { color: var(--accent); font-weight: 600; }
 .clip-row[aria-pressed="true"] .clip-points { color: var(--accent); }
 .watched-badge { flex: none; padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); font-size: 10.5px; line-height: 16px; }
 .favorite-badge { flex: none; color: var(--accent); font-size: 12px; line-height: 1; }
+.pick-badge { flex: none; padding: 0 5px; border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 4px; color: var(--accent); font-size: 10.5px; line-height: 16px; }
+.duplicate-badge { flex: none; padding: 0 5px; border: 1px solid #5a4a2a; border-radius: 4px; color: #dcb878; font-size: 10.5px; line-height: 16px; }
+.duplicate-link { padding: 0; border: 0; background: none; color: #dcb878; font: inherit; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+.duplicate-link:hover { color: var(--text); }
 .compilation-badge { flex: none; padding: 0 5px; border-radius: 4px; background: var(--accent); color: var(--accent-ink); font-size: 10.5px; font-weight: 700; line-height: 16px; }
 .frequency-badge { white-space: nowrap; }
 .frequency-rare { color: #e9a7a0; }
@@ -247,7 +252,9 @@ video { display: block; width: 100%; height: 100%; object-fit: contain; }
 .clip-score small { color: var(--faint); font-size: 13px; }
 .clip-score-bar { width: 120px; height: 4px; overflow: hidden; border-radius: 2px; background: var(--line); }
 #clip-score-fill { display: block; height: 100%; background: var(--muted); }
-.clip-score.is-potential #clip-score-fill { background: var(--accent); }
+.clip-score.is-potential #clip-score-fill { background: var(--soft); }
+.clip-score.is-top #clip-score-fill { background: var(--accent); }
+.clip-score.is-top .clip-score-label { color: var(--accent); }
 .clip-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
 .clip-actions > button { min-height: 36px; padding: 0 12px; border: 1px solid #2a2a30; border-radius: 8px; background: transparent; color: var(--control-text); }
 .clip-actions > button:hover:enabled { background: #202026; color: var(--text); }

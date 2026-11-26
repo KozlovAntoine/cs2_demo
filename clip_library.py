@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from clip_thumbnails import remove_thumbnail
 from grenade_data import UTILITY_KINDS
-from throw_groups import RADAR_GROUP_RADIUS, THROW_GROUP_SIZE_UNITS
+from throw_groups import RADAR_GROUP_RADIUS, THROW_GROUP_SIZE_UNITS, duplicate_links
 from throw_index import indexed_maps
 
 
@@ -302,9 +302,19 @@ def read_favorite_suggestions(output):
     return {key: value for key, value in scores.items() if type(value) in (float, int) and 0 < value <= 1}
 
 
+def clip_effect(context):
+    """Enemies blinded or damaged by the utility, and kills it helped, when the demo was analysed for it."""
+    if "effectEnemies" not in context:
+        return {}
+    return {"effect": {"enemies": context["effectEnemies"], "kills": context.get("effectKills", 0)}}
+
+
 def library_catalogue(output):
+    from favorite_throw_context import read_cached_context
+
     maps = {}
     suggestions = read_favorite_suggestions(output)
+    contexts = {}
     for folder, _, data in sorted(published_catalogues(output), key=lambda item: item[1], reverse=True):
         base = export_url(folder)
         states = read_clip_states(folder)
@@ -313,6 +323,9 @@ def library_catalogue(output):
         except OSError:
             summaries = {}
         for match in playable_matches(folder, data):
+            demo = match["demo"].casefold()
+            if demo not in contexts:
+                contexts[demo] = read_cached_context(output, demo)[1]
             clips = []
             for clip in match["clips"]:
                 video = clip["video"]
@@ -324,13 +337,19 @@ def library_catalogue(output):
                 clips.append({**clip, **summary, "video": f"{base}/{video}", "file": filename,
                               "exportId": folder.name, "source": match["demo"],
                               "calloutOverride": state.get("calloutOverride"),
-                              **{flag: state.get(flag) is True for flag in CLIP_FLAGS}, **suggestion})
+                              **{flag: state.get(flag) is True for flag in CLIP_FLAGS}, **suggestion,
+                              **clip_effect(contexts[demo].get(f"{folder.name}/{filename}", {}))})
             entry = maps.setdefault(match["map"], {"map": match["map"], "radar": None, "clips": []})
             radar = match.get("radar")
             if radar and not entry["radar"]:
                 entry["radar"] = {**radar, "upper": f"{base}/{radar['upper']}",
                                   "lower": f"{base}/{radar['lower']}" if radar.get("lower") else None}
             entry["clips"].extend(clips)
+    for entry in maps.values():
+        clips = entry["clips"]
+        for index, others in duplicate_links(clips).items():
+            clips[index]["duplicates"] = sorted(f"{clips[other]['exportId']}/{clips[other]['file']}"
+                                                for other in others)
     for map_name in indexed_maps(output):
         maps.setdefault(map_name, {"map": map_name, "radar": None, "clips": []})["throwIndex"] = True
     return {"title": "Vidéothèque", "groupRadius": RADAR_GROUP_RADIUS, "groupBoxUnits": THROW_GROUP_SIZE_UNITS,

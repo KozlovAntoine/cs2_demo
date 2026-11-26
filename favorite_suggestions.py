@@ -8,7 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from clip_library import FAVORITE_SUGGESTIONS, library_catalogue
-from favorite_throw_context import CONTEXT_FOLDER, CONTEXT_VERSION
+from favorite_throw_context import CONTEXT_FOLDER, READABLE_VERSIONS
 
 try:
     import numpy as np
@@ -18,7 +18,7 @@ except ModuleNotFoundError:
     import numpy as np
 
 
-SUGGESTION_RATE = 0.54
+SUGGESTION_RATE = 0.35
 CAPTURE_TARGET_RECALL = 0.90
 
 
@@ -46,7 +46,7 @@ def read_throws(output):
     for path in (output / CONTEXT_FOLDER).glob("*.json"):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            if data.get("version") == CONTEXT_VERSION and isinstance(data.get("clips"), dict):
+            if data.get("version") in READABLE_VERSIONS and isinstance(data.get("clips"), dict):
                 context_by_demo[path.stem] = data["clips"]
         except (OSError, ValueError, AttributeError):
             continue
@@ -285,8 +285,11 @@ def rank_throws(throws, rate):
 
 def save_suggestions(output, throws, scores, rate):
     by_map = defaultdict(list)
+    favorites = {throw.key for throw in throws if throw.clip["favorite"]}
     for index, throw in enumerate(throws):
-        if not throw.clip["favorite"] and not throw.clip["potentialDismissed"]:
+        # A throw already starred within the duplicate box is covered; never suggest it again.
+        if (not throw.clip["favorite"] and not throw.clip["potentialDismissed"]
+                and favorites.isdisjoint(throw.clip.get("duplicates", ()))):
             by_map[throw.map_name].append(index)
     picks = top_indices(scores, by_map.values(), rate)
     suggestions = {throws[index].key: round(float(scores[index]), 6) for index in picks}

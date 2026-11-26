@@ -9,6 +9,7 @@
   <script defer src="/library/callouts.js"></script>
   <script defer src="/library/compilation.js"></script>
   <script defer src="/compilations/compilations.js"></script>
+  <script defer src="/compilations/suggestions.js"></script>
 </head>
 <body>
   <main class="comp-page">
@@ -50,6 +51,31 @@
           <div id="comp-missing" class="missing-demos" hidden></div>
         </div>
       </div>
+    </section>
+
+    <section id="comp-suggestions" class="comp-suggestions" aria-labelledby="sugg-title">
+      <div class="comp-section-bar">
+        <h2 id="sugg-title">Suggestions</h2>
+        <span id="sugg-count" class="comp-muted"></span>
+        <div class="sugg-filters">
+          <select id="sugg-map" aria-label="Carte"></select>
+          <select id="sugg-mode" aria-label="Utilitaires">
+            <option value="">Tous les utilitaires</option>
+            <option value="kind">Un seul utilitaire</option>
+            <option value="mix">Utilitaires mélangés</option>
+          </select>
+          <select id="sugg-anchor" aria-label="Regroupement">
+            <option value="">Même lancer ou même cible</option>
+            <option value="launch">Même lancer</option>
+            <option value="impact">Même cible</option>
+          </select>
+          <button id="sugg-restore" class="zone-button comp-small" type="button" hidden></button>
+        </div>
+      </div>
+      <p class="comp-hint sugg-hint">Clips « Pour compilation » d’une même carte, lancés depuis le même endroit ou qui atterrissent au même endroit (5 m), sans doublon. « Utiliser » remplit la nouvelle compilation sans rien générer.</p>
+      <p id="sugg-empty" class="comp-empty" hidden>Aucune suggestion pour ces filtres.</p>
+      <ul id="sugg-grid" class="sugg-grid" aria-labelledby="sugg-title"></ul>
+      <button id="sugg-more" class="zone-button sugg-more" type="button" hidden></button>
     </section>
 
     <section class="comp-history" aria-labelledby="comp-history-title">

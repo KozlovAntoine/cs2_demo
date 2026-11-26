@@ -60,6 +60,72 @@ function compilationEntries(catalogue, state) {
     return state ? state.ids.map((id) => clips.get(id)).filter(Boolean) : [];
 }
 
+/* ---------- Library tags shared by both pages: duplicates, potential favorites, compilation picks ---------- */
+
+// Duplicates: same kind, launch and activation within the 2 m box used to skip throws at import.
+function linkDuplicates(catalogue) {
+    for (const match of catalogue?.matches ?? []) {
+        const byClipId = new Map(match.clips.map((clip) => [compilationClipId(clip), clip]));
+        for (const clip of match.clips) {
+            clip.duplicateClips = (clip.duplicates ?? []).map((id) => byClipId.get(id)).filter(Boolean);
+        }
+        // Clips chained by duplicate links share one group, listed together in the Doublons filter.
+        for (const clip of match.clips) {
+            if (!clip.duplicateClips.length || clip.duplicateGroup) continue;
+            const members = [clip];
+            for (let index = 0; index < members.length; index += 1) {
+                for (const other of members[index].duplicateClips) if (!members.includes(other)) members.push(other);
+            }
+            const group = members.map(compilationClipId).sort()[0];
+            for (const member of members) member.duplicateGroup = group;
+        }
+    }
+}
+
+function favoriteTwin(clip) {
+    return clip?.duplicateClips?.find((other) => other.favorite);
+}
+
+// Per map, among clips still open (not starred, not refused, no starred duplicate):
+// the best 10 % are "très probables", the next ones up to 35 % are "possibles".
+const POTENTIAL_TOP_SHARE = 0.10;
+const POTENTIAL_SHARE = 0.35;
+const potentialTierLabels = { 1: "Très probable", 2: "Possible" };
+
+function openForSuggestion(clip) {
+    return !clip.favorite && !clip.potentialDismissed && !favoriteTwin(clip);
+}
+
+function rankPotentials(match) {
+    if (!match) return;
+    const open = match.clips.filter(openForSuggestion);
+    const ranked = open.filter((clip) => clip.potentialScore > 0)
+        .sort((a, b) => b.potentialScore - a.potentialScore || compilationClipId(a).localeCompare(compilationClipId(b)));
+    const top = Math.ceil(open.length * POTENTIAL_TOP_SHARE);
+    const shown = Math.ceil(open.length * POTENTIAL_SHARE);
+    for (const clip of match.clips) clip.potentialTier = 0;
+    ranked.slice(0, shown).forEach((clip, index) => { clip.potentialTier = index < top ? 1 : 2; });
+}
+
+function isPotential(clip) {
+    return clip?.potentialTier > 0 && openForSuggestion(clip);
+}
+
+// Compilation pick: a good lineup (starred, or very probable favorite) that also did something to the enemies.
+// A smoke only needs the lineup. The effect follows the enemy POV rules: blinded 1 s, 5 HP, or a helped kill.
+function isCompilationPick(clip) {
+    const goodLineup = clip.favorite || (isPotential(clip) && clip.potentialTier === 1);
+    return goodLineup && (clip.kind === "smoke" || clip.effect?.enemies > 0);
+}
+
+function effectLabel(clip) {
+    const { enemies, kills } = clip.effect ?? {};
+    if (!(enemies > 0)) return clip.effect ? (clip.kind === "flash" ? "Aucun ennemi aveuglé" : "Aucun ennemi touché") : undefined;
+    const verb = clip.kind === "flash" ? "aveuglé" : "touché";
+    return [`${enemies} ${enemies > 1 ? `ennemis ${verb}s` : `ennemi ${verb}`}`,
+        kills > 0 && `${kills} kill${kills > 1 ? "s" : ""}`].filter(Boolean).join(" · ");
+}
+
 function joinWords(words) {
     return words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} & ${words.at(-1)}`;
 }

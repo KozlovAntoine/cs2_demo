@@ -53,7 +53,7 @@ GALLERY_FILES = GALLERY_ASSETS | {"catalogue.js"}
 MAP_EMBLEM = re.compile(r"(de|cs|ar)_[a-z0-9_]+\.png")
 PLAYER_ASSETS = {"index.html", "players.css", "players.js"}
 REPLAY_ASSETS = {"index.html", "replay.css", "replay.js"}
-COMPILATION_ASSETS = {"index.html", "compilations.css", "compilations.js"}
+COMPILATION_ASSETS = {"index.html", "compilations.css", "compilations.js", "suggestions.js"}
 CONTENT_POLICY = ("default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'; "
                   "object-src 'none'; base-uri 'none'; form-action 'self'")
 QUEUE_FINISHED = {"complete", "partial", "skipped", "cancelled", "error"}
