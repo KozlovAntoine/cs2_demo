@@ -6,8 +6,10 @@ event, so a still title costs one line and an animation can follow any curve.
 import random
 
 WIDTH, HEIGHT = 1080, 1920
-FRAME_HEIGHT = WIDTH * 9 // 16
-FRAME_TOP = (HEIGHT - FRAME_HEIGHT) // 2
+# The game fills more of the frame than its 16:9 width allows: it is cropped on the sides, and the bands shrink.
+FRAME_HEIGHT = 1180
+# The bottom band holds more lines than the top one.
+FRAME_TOP = round((HEIGHT - FRAME_HEIGHT) * 0.42)
 FRAME_BOTTOM = FRAME_TOP + FRAME_HEIGHT
 CENTER = WIDTH // 2
 
@@ -20,10 +22,13 @@ GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#%/<>"
 KEY_MIN_SECONDS, KEY_GAP_SECONDS = 0.3, 0.1
 HIDDEN = "{\\alpha&HFF&}"
 
-BAR_Y, BAND_Y, HEAD_Y = 303, 366, 484
-COUNTER_X, COUNTER_Y = WIDTH - 60, 106
-NAME_Y, TEAM_Y, HOWTO_Y = FRAME_BOTTOM + 95, FRAME_BOTTOM + 168, FRAME_BOTTOM + 258
-KEYS_TOP, BADGE_Y, EFFECT_Y = FRAME_BOTTOM + 296, FRAME_BOTTOM + 98, FRAME_BOTTOM + 182
+# Titles hang off the game frame's edges, so they follow it whatever the band height.
+HEAD_Y = FRAME_TOP - 90
+BAND_Y = HEAD_Y - 100
+BAR_Y = BAND_Y - 55
+COUNTER_X, COUNTER_Y = WIDTH - 60, min(106, BAR_Y)
+NAME_Y, TEAM_Y, HOWTO_Y = FRAME_BOTTOM + 75, FRAME_BOTTOM + 135, FRAME_BOTTOM + 195
+KEYS_TOP, BADGE_Y, EFFECT_Y = FRAME_BOTTOM + 222, FRAME_BOTTOM + 78, FRAME_BOTTOM + 152
 
 
 # Timing curves

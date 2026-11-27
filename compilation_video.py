@@ -144,7 +144,9 @@ def render_segment(ffmpeg, ffprobe, item, index, total, work):
         # Blur a small copy for speed, then scale it to fill the vertical frame.
         f"[bg]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,gblur=sigma=12,"
         f"eq=brightness=-0.22:saturation=0.75,scale={WIDTH}:{HEIGHT}[back]",
-        f"[fg]scale={WIDTH}:{FRAME_HEIGHT}:flags=lanczos,setsar=1[front]",
+        # Fill the frame's height and crop the sides of the game.
+        f"[fg]scale={WIDTH}:{FRAME_HEIGHT}:force_original_aspect_ratio=increase:flags=lanczos,"
+        f"crop={WIDTH}:{FRAME_HEIGHT},setsar=1[front]",
         f"[back][front]overlay=0:{FRAME_TOP},ass={script},fade=t=in:st=0:d={FADE_SECONDS},"
         f"fade=t=out:st={fade_out:.3f}:d={FADE_SECONDS},format=yuv420p[v]",
         f"[{'0' if audio else '1'}:a]aresample=48000,aformat=channel_layouts=stereo,"
