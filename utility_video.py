@@ -956,7 +956,9 @@ def export_demos(args, source, installation, out, work, update, on_import, on_pr
                        f"{'clip' if expected == 1 else 'clips'} sur {map_name}.")
 
             try:
-                source_options = {"source": clips[0]["analysisSource"]} if "analysisSource" in clips[0] else {}
+                # Set on every throw of a demo whose source had to be given to the analyser.
+                source = next((clip["analysisSource"] for clip in clips if "analysisSource" in clip), None)
+                source_options = {"source": source} if source else {}
                 record_video(installation, demo, config, before_capture, **source_options)
             except JobCancelled:
                 cancelled = True

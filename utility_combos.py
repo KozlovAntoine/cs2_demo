@@ -107,6 +107,9 @@ def combo_clip(members, tick_rate, geometry):
     }
     if "roundLaunchSeconds" in first:
         clip["roundLaunchSeconds"] = first["roundLaunchSeconds"]
+    # Demos whose source CS Demo Manager does not recognise are analysed as tournament demos: the capture needs it.
+    if "analysisSource" in first:
+        clip["analysisSource"] = first["analysisSource"]
     return clip
 
 
