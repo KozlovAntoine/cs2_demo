@@ -92,7 +92,7 @@ def import_combos(output, installation, match, source, report):
         except ValueError as error:
             # A demo without any combo has nothing to capture.
             report("Analyse", f"{match['demo']} · {error}")
-    mark_searched(output, match["map"], match["demo"])
+    # The import marks the demo as searched once its combos are saved: a failed capture is tried again later.
 
 
 def analyze_combos(output, installation, references, report):

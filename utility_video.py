@@ -842,11 +842,16 @@ def export_demos(args, source, installation, out, work, update, on_import, on_pr
         update("Classement", f"Top {len(chosen)} sur {len(ranked)} lancers distincts · "
                f"{', '.join(f'{name} {count}' for name, count in sorted(kinds.items()))}.")
 
-    def finish_demo(demo, fingerprint, demo_member):
+    def finish_demo(demo, fingerprint, demo_member, map_name):
         if args.prepare:
             return
         release_staged_demo(demo, work)
         record_demo_import(out.parent, imports, *fingerprint)
+        if args.type in ("all", COMBO_KIND) and getattr(args, "combo_filter", None) is None:
+            # Once its combos are in the library, the "Analyser" button does not import the demo again. A trial that
+            # keeps only some combos leaves the others to be found later.
+            from combo_analysis import mark_searched
+            mark_searched(out.parent, map_name, demo.name)
         if on_import is not None:
             on_import(source, demo_member)
 
@@ -867,7 +872,7 @@ def export_demos(args, source, installation, out, work, update, on_import, on_pr
         (map_name, tick_rate, throws, checksum), contexts = analyze(demo)
         if not throws:
             update("Analyse", f"{map_name} : aucun lancer correspondant.")
-            finish_demo(demo, fingerprint, demo_member)
+            finish_demo(demo, fingerprint, demo_member, map_name)
             queue("skipped", map=map_name, note="Aucun lancer correspondant.")
             continue
         previous, removed = throw_references(out.parent, map_name)
@@ -913,12 +918,8 @@ def export_demos(args, source, installation, out, work, update, on_import, on_pr
             combos = demo_combos(out.parent, demo, map_name, tick_rate, throws, update,
                                  getattr(args, "combo_filter", None))
             clips = clips + combos
-            if not args.prepare and getattr(args, "combo_filter", None) is None:
-                # A trial that keeps only some combos leaves the others to be found later.
-                from combo_analysis import mark_searched
-                mark_searched(out.parent, map_name, demo.name)
         if not clips:
-            finish_demo(demo, fingerprint, demo_member)
+            finish_demo(demo, fingerprint, demo_member, map_name)
             queue("skipped", map=map_name, duplicates=skipped, note="Lancers indexés. Aucun clip à générer.")
             continue
         radar = radar_layout(map_name, installation)
@@ -997,7 +998,7 @@ def export_demos(args, source, installation, out, work, update, on_import, on_pr
         if missing:
             release_staged_demo(demo, work)
         else:
-            finish_demo(demo, fingerprint, demo_member)
+            finish_demo(demo, fingerprint, demo_member, map_name)
         queue("partial" if missing or capture_failed else "complete",
               published=len(clips), gallery=gallery if clips else None)
         check_job_cancelled()
