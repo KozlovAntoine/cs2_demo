@@ -7,10 +7,10 @@ const COMPILATION_MAX_CLIPS = 30;
 // Instagram's caption limit, the shortest of the platforms.
 const COMPILATION_DESCRIPTION_MAX = 2200;
 const COMPILATION_KIND_WORDS = {
-    smoke: ["smoke", "smokes", "💨", "#cs2smokes"],
-    flash: ["flash", "flashes", "⚡", "#cs2flashes"],
-    molo: ["molotov", "molotovs", "🔥", "#cs2molotov"],
-    he: ["HE grenade", "HE grenades", "💥", "#cs2nades"],
+    smoke: ["smoke", "smokes", "#cs2smokes"],
+    flash: ["flash", "flashes", "#cs2flashes"],
+    molo: ["molotov", "molotovs", "#cs2molotov"],
+    he: ["HE grenade", "HE grenades", "#cs2nades"],
 };
 
 function loadCompilationState() {
@@ -130,34 +130,25 @@ function joinWords(words) {
     return words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} & ${words.at(-1)}`;
 }
 
-// An English post for TikTok, Instagram Reels and YouTube Shorts: a title line, one line per clip, hashtags.
+// An English post for TikTok, Instagram Reels and YouTube Shorts, without emoji:
+// a title line, the call to action, who threw the lineups, hashtags.
 function compilationDescription(entries) {
     if (!entries.length) return "";
     const maps = [...new Set(entries.map(({ match }) => compilationMapLabel(match.map)))];
     const kindKeys = [...new Set(entries.map(({ clip }) => clip.kind))].filter((kind) => COMPILATION_KIND_WORDS[kind]);
+    const callouts = [...new Set(entries.map(({ clip, match }) => compilationCallout(clip, match)).filter(Boolean))];
+    const single = entries.length === 1;
+    const what = kindKeys.length === 1 ? COMPILATION_KIND_WORDS[kindKeys[0]][single ? 0 : 1] : (single ? "lineup" : "lineups");
+    const zone = callouts.length && callouts.length <= 2 ? ` for ${joinWords(callouts)}` : "";
     const where = maps.length <= 3 ? ` on ${joinWords(maps)}` : "";
-    let title;
-    if (entries.length === 1) {
-        const { clip, match } = entries[0];
-        const callout = compilationCallout(clip, match);
-        title = `CS2 ${compilationMapLabel(match.map)}${callout ? ` ${callout}` : ""} `
-            + `${COMPILATION_KIND_WORDS[clip.kind]?.[0] ?? "utility"} lineup`;
-    } else {
-        const what = kindKeys.length === 1 ? COMPILATION_KIND_WORDS[kindKeys[0]][1] : "lineups";
-        title = `${entries.length} CS2 ${what}${where} you need to know`;
-    }
-    const lines = entries.map(({ clip, match }) => {
-        const words = COMPILATION_KIND_WORDS[clip.kind] ?? ["utility", "utility", "🎯"];
-        const callout = compilationCallout(clip, match);
-        const credit = [clip.player, clip.team].filter(Boolean).join(", ");
-        const spot = callout ? `${callout} ${words[0]}` : words[0];
-        return `${words[2]} ${compilationMapLabel(match.map)} · ${spot}${credit ? ` (${credit})` : ""}`;
-    });
+    const title = `${single ? "" : `${entries.length} `}CS2 ${what}${zone}${where}`;
+    const credits = [...new Set(entries.map(({ clip }) => [clip.player, clip.team].filter(Boolean).join(", ")).filter(Boolean))];
+    const creditsLabel = `${what.charAt(0).toUpperCase()}${what.slice(1)} from:`;
     const tags = ["#cs2", "#counterstrike", "#cs2lineups", "#cs2tips",
         ...maps.slice(0, 3).map((map) => `#${map.toLowerCase().replace(/[^a-z0-9]/g, "")}`),
-        ...kindKeys.map((kind) => COMPILATION_KIND_WORDS[kind][3]), "#gaming"];
-    const question = entries.length > 1 ? "Which one did you already know? 👇" : "Did you already know this one? 👇";
-    return [title.slice(0, 100), "", ...lines, "", question, "", [...new Set(tags)].join(" ")]
+        ...kindKeys.map((kind) => COMPILATION_KIND_WORDS[kind][2]), "#gaming"];
+    return [title.slice(0, 100), "", "Save this for your next match", "Which spot should I do next? Comment the map",
+        ...(credits.length ? ["", creditsLabel, ...credits] : []), "", [...new Set(tags)].join(" ")]
         .join("\n").slice(0, COMPILATION_DESCRIPTION_MAX);
 }
 
