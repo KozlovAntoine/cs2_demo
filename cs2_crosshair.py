@@ -70,11 +70,12 @@ def config_files():
 
 def cs2_running():
     try:
+        # tasklist writes in the console's code page: undecodable bytes must not hide CS2.
         result = subprocess.run(["tasklist", "/FI", "IMAGENAME eq cs2.exe", "/NH"], capture_output=True, text=True,
-                                timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                                errors="replace", timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError):
         return False
-    return "cs2.exe" in result.stdout.lower()
+    return "cs2.exe" in (result.stdout or "").lower()
 
 
 def wait_for_cs2_exit(timeout=90):
