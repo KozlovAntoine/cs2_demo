@@ -200,8 +200,8 @@ def capture_group(output, installation, entries, sources, report):
             report("Réenregistrement", f"CS2 enregistre {len(clips)} {'clip' if len(clips) == 1 else 'clips'} en 1080p"
                    f" · POV ennemie {with_pov}/{len(clips)} · {demo.name}")
             # The demo's source, from its throws: a combo saved before it was kept may lack it.
-            source = next((throw["analysisSource"] for throw in throws if "analysisSource" in throw), None)
-            source_options = {"source": source} if source else {}
+            analysis_source = next((throw["analysisSource"] for throw in throws if "analysisSource" in throw), None)
+            source_options = {"source": analysis_source} if analysis_source else {}
             record_video(installation, demo, config, lambda: None, **source_options)
             done = []
             videos = clip_videos(render_folder, clips)
