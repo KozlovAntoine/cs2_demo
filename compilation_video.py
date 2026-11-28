@@ -21,8 +21,8 @@ MAX_CLIPS = 30
 DESCRIPTION_MAX = 2200
 META_VERSION = 1
 COMPILATION_FOLDER = "compilations"
-KIND_LABELS = {"smoke": "SMOKE", "flash": "FLASH", "he": "HE", "molo": "MOLOTOV"}
-KIND_COLORS = {"smoke": "#8dd3f3", "flash": "#f7df88", "molo": "#fa9c77", "he": "#ed91af"}
+KIND_LABELS = {"smoke": "SMOKE", "flash": "FLASH", "he": "HE", "molo": "MOLOTOV", "combo": "COMBO"}
+KIND_COLORS = {"smoke": "#8dd3f3", "flash": "#f7df88", "molo": "#fa9c77", "he": "#ed91af", "combo": "#8fe3bd"}
 SIDE_COLORS = {"t": "#f29423", "ct": "#378ef0"}
 NEUTRAL_COLOR = "#9aa3ae"
 # Each key with the buttons of throw_inputs.HELD_BUTTONS that must all be held for it to light up.
@@ -105,8 +105,12 @@ def title_card(item, index, total, duration):
         seconds = (tick - start) / TICK_RATE
         return seconds if 0 <= seconds < duration else None
 
+    band = KIND_LABELS[kind]
+    if kind == "combo" and clip.get("throws"):
+        # "COMBO · SMOKE + SMOKE + FLASH"
+        band = f"{band} · {' + '.join(KIND_LABELS.get(throw.get('kind'), '') for throw in clip['throws'])}"
     card = {
-        "duration": duration, "color": KIND_COLORS[kind], "band": f"{map_label(item['map'])} · {KIND_LABELS[kind]}",
+        "duration": duration, "color": KIND_COLORS[kind], "band": f"{map_label(item['map'])} · {band}",
         "title": item["title"].upper(), "counter": f"{index:02d}/{total:02d}" if total > 1 else None,
         "player": clip.get("player", ""),
         "team": " · ".join(part for part in ((clip.get("team") or "").upper(), side.upper()) if part),
@@ -173,6 +177,12 @@ def render_segment(ffmpeg, ffprobe, item, index, total, work, layout=None, freez
     zoomed on the crosshair."""
     clip_file = Path(item["file"]).resolve()
     duration, audio = probe(ffprobe, clip_file)
+    trim = []
+    if item.get("trim"):
+        # Only part of the video: a POV, or one part of a combo's library video.
+        start, length = item["trim"]
+        duration = max(0.1, min(length, duration - start))
+        trim = ["-ss", f"{start:.3f}", "-t", f"{duration:.3f}"]
     card = title_card(item, index, total, duration)
     at = freeze_moment(card, freeze) if freeze else None
     if at is not None:
@@ -192,7 +202,7 @@ def render_segment(ffmpeg, ffprobe, item, index, total, work, layout=None, freez
             for file in Path(layout.fonts_dir).glob("*.[ot]tf"):
                 shutil.copyfile(file, folder / file.name)
         fonts = ":fontsdir=fonts"
-    inputs = ["-i", clip_file]
+    inputs = [*trim, "-i", clip_file]
     if not audio:
         inputs += ["-f", "lavfi", "-t", f"{duration:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
     hold = freeze["hold"] if at is not None else 0.0
@@ -298,21 +308,11 @@ def compilation_target(folder, name):
     return folder / candidate / f"{candidate}.mp4"
 
 
-def compilation_items(output, meta):
-    """The clips of a compilation from its history entry, with their 1080p captures when they exist."""
-    from clip_library import find_library_clip
-    from compilation_capture import read_hq
+def compilation_items(output, meta, report=None):
+    """The segments of a compilation from its history entry, with their 1080p captures when they exist."""
+    from compilation_items import history_segments, render_items
 
-    items = []
-    for entry in meta.get("clips") or []:
-        clip_file, map_name, clip = find_library_clip(output, entry.get("exportId"), entry.get("file"))
-        item = {"file": clip_file, "clip": clip, "map": map_name, "title": entry.get("title") or "Lineup",
-                "reference": {"exportId": entry.get("exportId"), "file": entry.get("file")}}
-        if hq := read_hq(output, entry["exportId"], entry["file"]):
-            item["file"] = hq["file"]
-            item["clip"] = {key: value for key, value in clip.items() if key not in ("pov", "povs")}
-            item["clip"]["povs"] = hq["povs"]
-        items.append(item)
+    items = render_items(output, history_segments(output, meta), report)
     if not items:
         raise ValueError("Cette compilation ne liste aucun clip.")
     return items
@@ -329,9 +329,9 @@ def render_platform_versions(output, video, report, platforms=None, installation
     meta = json.loads(base.with_suffix(".json").read_text(encoding="utf-8"))
     if installation is not None:
         from compilation_capture import prepare_hq_clips
-        prepare_hq_clips(output, installation, [{"exportId": clip["exportId"], "file": clip["file"]}
-                                                for clip in meta.get("clips") or []], report)
-    items = compilation_items(output, meta)
+        from compilation_items import history_segments, hq_references
+        prepare_hq_clips(output, installation, hq_references(history_segments(output, meta)), report)
+    items = compilation_items(output, meta, report)
     from clip_details import fill_details
     fill_details(output, items, report)
     made = []
@@ -366,6 +366,13 @@ def assemble(output, ffmpeg, ffprobe, items, report, target, layout=None):
             raise ValueError(f"FFmpeg n’a pas assemblé la vidéo {label}.")
         shutil.move(result, target)
     return target
+
+
+def segment_history(item):
+    """The part of the clip a compilation item shows, so that the platform versions can render it again."""
+    segment = item.get("segment") or {}
+    part = segment.get("part", "clip")
+    return {"part": part, **({"throw": segment["throw"]} if part == "throw" else {})}
 
 
 def generate_compilation(output, items, report, description="", platforms=tuple(VERSION_LABELS)):
@@ -403,7 +410,7 @@ def generate_compilation(output, items, report, description="", platforms=tuple(
     write_meta(target, {
         "version": META_VERSION, "createdAt": datetime.now().astimezone().isoformat(timespec="seconds"),
         "duration": duration, "clipCount": len(items), "description": description.strip(), "links": {},
-        "clips": [{**item.get("reference", {}), "title": item["title"], "map": item["map"],
+        "clips": [{**item.get("reference", {}), **segment_history(item), "title": item["title"], "map": item["map"],
                    "kind": item["clip"].get("kind"), "player": item["clip"].get("player"),
                    "team": item["clip"].get("team"), "povs": len(clip_povs(item["clip"]))} for item in items],
     })

@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from clip_thumbnails import remove_thumbnail
 from grenade_data import UTILITY_KINDS
+from utility_combos import COMBO_KIND, is_combo
 from throw_groups import RADAR_GROUP_RADIUS, THROW_GROUP_SIZE_UNITS, duplicate_links
 from throw_index import indexed_maps
 
@@ -53,8 +54,9 @@ def published_catalogues(output, *, completed_only=False):
             continue
 
 
-def published_clips(match):
-    return (clip for clip in match["clips"] if clip.get("kind") in UTILITY_KINDS
+def published_clips(match, *, combos=True):
+    """The clips of a match with a video: throws, and combos unless combos is False."""
+    return (clip for clip in match["clips"] if (clip.get("kind") in UTILITY_KINDS or (combos and is_combo(clip)))
             and CLIP_VIDEO.fullmatch(clip.get("video", "")))
 
 
@@ -287,9 +289,20 @@ def throw_references(output, map_name):
             if match["map"] != map_name:
                 continue
             # Use one catalogue snapshot so a concurrent deletion cannot hide a throw.
-            clips.extend({**clip, "exportId": folder.name} for clip in published_clips(match))
+            clips.extend({**clip, "exportId": folder.name} for clip in published_clips(match, combos=False))
             removed.extend(clip for clip in match.get("removedThrows", ()) if clip.get("kind") in UTILITY_KINDS)
     return clips, removed
+
+
+def combo_references(output, map_name, demo_name):
+    """The combos of one demo already in the library, including deleted ones: an import does not capture them again."""
+    combos = []
+    for _, _, data in published_catalogues(output, completed_only=True):
+        for match in data["matches"]:
+            if match["map"] == map_name and match.get("demo") == demo_name:
+                combos.extend(clip for clip in match["clips"] if is_combo(clip))
+                combos.extend(clip for clip in match.get("removedThrows", ()) if clip.get("kind") == COMBO_KIND)
+    return combos
 
 
 def read_favorite_suggestions(output):
@@ -419,8 +432,10 @@ def delete_clip(output, export_id, filename):
         remaining = []
         for clip in match["clips"]:
             if clip.get("video") == f"clips/{filename}":
+                # A deleted combo keeps what recognises it, so that the next import does not capture it again.
+                keys = ("kind", "launch", "impact", *(("round", "player", "launchTick") if is_combo(clip) else ()))
                 match.setdefault("removedThrows", []).append(
-                    {**{key: clip[key] for key in ("kind", "launch", "impact")}, "file": filename})
+                    {**{key: clip[key] for key in keys if key in clip}, "file": filename})
                 removed = True
             else:
                 remaining.append(clip)

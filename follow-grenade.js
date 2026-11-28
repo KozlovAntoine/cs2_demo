@@ -18,6 +18,10 @@ if (!globalThis.csUtilityVideo) {
     }
 
     mirv.events.cViewRenderSetupView.on("cs-utility-video", () => {
+        // A combo's landing camera stays in place for the whole sequence: it never follows the grenades.
+        const fixed = clip?.fixed;
+        if (fixed) return { x: fixed.x, y: fixed.y, z: fixed.z, rX: fixed.pitch, rY: fixed.yaw, rZ: 0, fov: fixed.fov };
+
         const tick = mirv.getDemoTick();
         const cameraEnd = clip?.cameraEndTick ?? clip?.endTick;
         if (!clip || !Number.isFinite(tick) || tick < clip.launchTick || tick >= cameraEnd) return;

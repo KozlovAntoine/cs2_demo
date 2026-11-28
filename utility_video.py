@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from capture_progress import CaptureProgress
-from clip_library import CATALOGUE_PREFIX, record_throw_usage, throw_references
+from clip_library import CATALOGUE_PREFIX, combo_references, record_throw_usage, throw_references
 from clip_thumbnails import create_thumbnails
 from cs2_crosshair import CROSSHAIR_COMMANDS, standard_crosshair
 from csdm_capture_pause import shorten_capture_pause
@@ -25,11 +25,12 @@ from favorite_throw_context import cache_context, extract_context
 from grenade_data import KINDS, UTILITY_KINDS, read_clips
 from job_control import JobCancelled, check_job_cancelled, current_control, job_checkpoint
 from job_log import current_job_log, log_command_output
-from replay_library import save_replay_demo
+from replay_library import replay_paths, save_replay_demo
 from round_replay import demo_header, write_round_replay
 from throw_groups import RADAR_GROUP_RADIUS, THROW_GROUP_SIZE_UNITS, group_throws
 from throw_index import record_throw_index
-from throw_inputs import add_held_keys, add_throw_inputs
+from throw_inputs import add_held_keys, add_throw_inputs, finite, open_demo_parser
+from utility_combos import COMBO_KIND, PATH_SAMPLE_TICKS, combo_clip, combo_parts, detect_combos, is_combo, same_combo
 
 
 ROOT = Path(__file__).resolve().parent
@@ -204,9 +205,30 @@ def publish_radar(radar, out):
     return published
 
 
+def clip_parts(clip):
+    """The demo ranges recorded for a clip: a combo's parts, or the grenade then each enemy replay."""
+    return combo_parts(clip) if is_combo(clip) else recorded_parts(clip)
+
+
 def sequence_parts(clips):
     """Each recorded sequence as (clip number, startTick, endTick), numbered from 1 in this order."""
-    return [(number, start, end) for number, clip in enumerate(clips, 1) for start, end in recorded_parts(clip)]
+    return [(number, start, end) for number, clip in enumerate(clips, 1) for start, end in clip_parts(clip)]
+
+
+def combo_plan(clip, tick_rate):
+    """The sequences of a combo: the thrower's view without any camera, then each fixed landing camera."""
+    thrower = {"playerSteamId": clip["steamId"], "playerName": clip["player"]}
+    cameras = clip["combo"]["cameras"]
+    plan = []
+    for part in clip["combo"]["parts"]:
+        span = (part["startTick"], part["endTick"])
+        camera = None
+        if part["name"] == "view":
+            view = cameras[part["camera"]]
+            camera = {"fixed": {"x": view["position"][0], "y": view["position"][1], "z": view["position"][2],
+                                "pitch": view["pitch"], "yaw": view["yaw"], "fov": view["fov"]}}
+        plan.append((span, camera, [{**thrower, "tick": span[0] - tick_rate // 2}]))
+    return plan
 
 
 def create_video_job(demo, clips, tick_rate, job_folder, capture_height=720):
@@ -222,19 +244,22 @@ def create_video_job(demo, clips, tick_rate, job_folder, capture_height=720):
         povs = clip_povs(clip)
         thrower = {"tick": start - tick_rate // 2, "playerSteamId": clip["steamId"], "playerName": clip["player"]}
         enemies = [{"tick": pov["tick"], "playerSteamId": pov["steamId"], "playerName": pov["player"]} for pov in povs]
-        grenade = {key: clip[key] for key in ("launchTick", "activationTick", "endTick", "flight", "impact", "yaw")}
-        parts = recorded_parts(clip)
-        if len(parts) > 1:
-            # The grenade camera runs to the cut, then the demo goes back once for each enemy view.
-            grenade["cameraEndTick"] = parts[0][1]
-            plan = [(parts[0], grenade, [thrower])]
-            plan += [(part, None, [{**enemy, "tick": part[0] - tick_rate // 2}])
-                     for part, enemy in zip(parts[1:], enemies)]
+        if is_combo(clip):
+            plan = combo_plan(clip, tick_rate)
         else:
-            if povs:
-                # Older clips: the grenade camera stops when the first enemy point of view starts.
-                grenade["cameraEndTick"] = povs[0]["tick"]
-            plan = [(parts[0], grenade, [thrower, *enemies])]
+            grenade = {key: clip[key] for key in ("launchTick", "activationTick", "endTick", "flight", "impact", "yaw")}
+            parts = recorded_parts(clip)
+            if len(parts) > 1:
+                # The grenade camera runs to the cut, then the demo goes back once for each enemy view.
+                grenade["cameraEndTick"] = parts[0][1]
+                plan = [(parts[0], grenade, [thrower])]
+                plan += [(part, None, [{**enemy, "tick": part[0] - tick_rate // 2}])
+                         for part, enemy in zip(parts[1:], enemies)]
+            else:
+                if povs:
+                    # Older clips: the grenade camera stops when the first enemy point of view starts.
+                    grenade["cameraEndTick"] = povs[0]["tick"]
+                plan = [(parts[0], grenade, [thrower, *enemies])]
         for (part_start, part_end), camera, cameras in plan:
             sequence = len(sequences) + 1
             camera_data.append(camera)
@@ -246,7 +271,11 @@ def create_video_job(demo, clips, tick_rate, job_folder, capture_height=720):
                 # The same static green crosshair in every clip, whatever the player used.
                 *CROSSHAIR_COMMANDS,
             ]
-            if camera:
+            if camera and "fixed" in camera:
+                # A fixed camera from the first frame: free spectating hides the thrower's arms and HUD.
+                cfg += [f'mirv_cmd addAtTick {part_start - 16} "spec_mode 6"',
+                        f'mirv_cmd addAtTick {part_start + 1} "spec_mode 6"']
+            elif camera:
                 cfg.append(f'mirv_cmd addAtTick {launch} "spec_mode 6"')
             sequences.append({
                 "number": sequence, "startTick": part_start, "endTick": part_end, "cfg": "\n".join(cfg),
@@ -413,7 +442,7 @@ def run_demo_analyzer(installation, demo, folder, **options):
 
 
 def analyze_demo(installation, demo, kind, work, *, replay_output=None, contexts=None, keep_demo=False,
-                 enemy_pov=False):
+                 enemy_pov=False, keep_replay=False):
     job_checkpoint()
     with tempfile.TemporaryDirectory(dir=work) as temp:
         folder = Path(temp)
@@ -441,7 +470,9 @@ def analyze_demo(installation, demo, kind, work, *, replay_output=None, contexts
         if replay_output is not None:
             map_name, tick_rate, _, checksum = result
             try:
-                write_round_replay(replay_output, demo, folder, map_name, tick_rate, checksum)
+                # A search for combos keeps the replay the demo already has.
+                if not (keep_replay and replay_paths(replay_output, checksum)["record"].is_file()):
+                    write_round_replay(replay_output, demo, folder, map_name, tick_rate, checksum)
                 if keep_demo:
                     save_replay_demo(replay_output, demo, checksum)
             except (ImportError, OSError, ValueError, RuntimeError, TypeError, KeyError) as error:
@@ -689,6 +720,73 @@ def score_candidates(args, out, demo, map_name, tick_rate, candidates, occurrenc
     return model
 
 
+def combo_paths(demo, throws, tick_rate):
+    """Where the players who may have thrown a combo stood between their throws, read from the demo, as the path
+    function of detect_combos. None when the demo parser is unavailable: only the throw positions are compared."""
+    loose = detect_combos(throws, tick_rate)
+    if not loose:
+        return None
+    ticks = {}
+    for members in loose:
+        span = range(members[0]["launchTick"], members[-1]["launchTick"] + 1, PATH_SAMPLE_TICKS)
+        ticks.setdefault(int(members[0]["steamId"]), set()).update(span)
+    try:
+        frame = open_demo_parser(demo).parse_ticks(["X", "Y", "Z"], players=sorted(ticks),
+                                                    ticks=sorted(set().union(*ticks.values())))
+        rows = frame[["steamid", "tick", "X", "Y", "Z"]].itertuples(index=False, name=None)
+        positions = {}
+        for steam_id, tick, x, y, z in rows:
+            if all(map(finite, (x, y, z))):
+                positions.setdefault(str(int(steam_id)), []).append((int(tick), (x, y, z)))
+    except (JobCancelled, KeyboardInterrupt):
+        raise
+    except Exception:
+        if logger := current_job_log():
+            logger.warning("Positions des lanceurs indisponibles pour %s", demo.name, exc_info=True)
+        return None
+
+    def path(steam_id, first, last):
+        found = [position for tick, position in positions.get(steam_id, ()) if first <= tick <= last]
+        return found or None
+
+    return path
+
+
+def demo_combo_groups(demo, throws, tick_rate):
+    """The throws of each combo of a demo, the thrower staying within 2 m of the spot during the whole combo."""
+    return detect_combos(throws, tick_rate, combo_paths(demo, throws, tick_rate))
+
+
+def demo_combos(output, demo, map_name, tick_rate, throws, update, keep=None):
+    """The combos of a demo that the library does not have yet, with their landing cameras. keep(throws) can
+    choose some of them, for a trial."""
+    known = combo_references(output, map_name, demo.name)
+    groups = [members for members in demo_combo_groups(demo, throws, tick_rate)
+              if not any(same_combo(members, combo) for combo in known) and (keep is None or keep(members))]
+    if not groups:
+        return []
+    # Each throw's keys and lineup, for the compilation titles of its part of the combo.
+    pending = [throw for members in groups for throw in members if "lineup" not in throw and "duration" not in throw]
+    if pending:
+        try:
+            add_throw_inputs(demo, pending, tick_rate)
+        except JobCancelled:
+            raise
+        except Exception:
+            if logger := current_job_log():
+                logger.warning("Commandes des combos indisponibles pour %s", demo.name, exc_info=True)
+    try:
+        from map_geometry import load_geometry
+        geometry = load_geometry(map_name, output)
+    except ImportError:
+        geometry = None
+    combos = [combo_clip(members, tick_rate, geometry) for members in groups]
+    shared = sum(combo["combo"]["mode"] == "shared" for combo in combos)
+    update("Analyse", f"{len(combos)} {'combo' if len(combos) == 1 else 'combos'} · angle commun {shared}/{len(combos)}"
+           + ("" if geometry else " · géométrie de la carte indisponible, vues 3/4"))
+    return combos
+
+
 def export_demos(args, source, installation, out, work, update, on_import, on_progress):
     if source.suffix.lower() == ".rar":
         update("Extraction", f"Extraction des démos de {source.name}…")
@@ -710,9 +808,11 @@ def export_demos(args, source, installation, out, work, update, on_import, on_pr
             return analyses.pop(demo)
         # Kept for every import: the score and the compilation tag read it from the library later.
         contexts = None if args.prepare else {}
-        result = analyze_demo(installation, demo, args.type if args.prepare else "all", work,
+        kind = args.type if args.prepare and args.type != COMBO_KIND else "all"
+        result = analyze_demo(installation, demo, kind, work,
                               replay_output=None if args.prepare else out.parent, contexts=contexts,
-                              keep_demo=getattr(args, "keep_demo", False), enemy_pov=enemy_pov)
+                              keep_demo=getattr(args, "keep_demo", False), enemy_pov=enemy_pov,
+                              keep_replay=args.type == COMBO_KIND)
         return result, contexts
 
     if top_count:
@@ -771,7 +871,8 @@ def export_demos(args, source, installation, out, work, update, on_import, on_pr
             queue("skipped", map=map_name, note="Aucun lancer correspondant.")
             continue
         previous, removed = throw_references(out.parent, map_name)
-        previous.extend(clip for match in matches if match["map"] == map_name for clip in match["clips"])
+        previous.extend(clip for match in matches if match["map"] == map_name for clip in match["clips"]
+                        if not is_combo(clip))
         unique, occurrences = group_throws(throws, previous, removed=removed)
         skipped = len(throws) - len(unique)
         duplicate_count += skipped
@@ -807,6 +908,15 @@ def export_demos(args, source, installation, out, work, update, on_import, on_pr
                 record_throw_index(out.parent, map_name, checksum, demo.name, throws, UTILITY_KINDS,
                                    occurrences, references, removed)
                 indexed_throws += len(throws)
+        if args.type in ("all", COMBO_KIND):
+            # Every combo is captured, without the score threshold of the throws.
+            combos = demo_combos(out.parent, demo, map_name, tick_rate, throws, update,
+                                 getattr(args, "combo_filter", None))
+            clips = clips + combos
+            if not args.prepare and getattr(args, "combo_filter", None) is None:
+                # A trial that keeps only some combos leaves the others to be found later.
+                from combo_analysis import mark_searched
+                mark_searched(out.parent, map_name, demo.name)
         if not clips:
             finish_demo(demo, fingerprint, demo_member)
             queue("skipped", map=map_name, duplicates=skipped, note="Lancers indexés. Aucun clip à générer.")
@@ -865,14 +975,16 @@ def export_demos(args, source, installation, out, work, update, on_import, on_pr
                 failed_demos += 1
                 update("Export", f"Démo {progress} · {demo.name} · {len(clips)}/{expected} clips conservés.")
             for clip in clips:
-                record_throw_usage(out, Path(clip["video"]).name, checksum, occurrences[id(clip)])
+                if not is_combo(clip):
+                    record_throw_usage(out, Path(clip["video"]).name, checksum, occurrences[id(clip)])
             if contexts and clips:
                 cache_context(out.parent, demo.name, {f"{out.name}/{Path(clip['video']).name}": contexts[id(clip)]
                                                       for clip in clips if id(clip) in contexts})
         else:
             update("Préparation", f"Configuration : {config}")
         for clip in clips:
-            del clip["flight"], clip["yaw"], clip["steamId"]
+            for key in ("flight", "yaw", "steamId"):
+                clip.pop(key, None)
         if clips:
             matches.append({"map": map_name, "demo": demo.name, "radar": publish_radar(radar, out),
                             "clips": clips})
@@ -952,7 +1064,7 @@ def generate_export(args, output, report, on_import=None, on_progress=None):
 def main():
     parser = argparse.ArgumentParser(description="Génère des clips de grenades CS2 et leur galerie locale.")
     parser.add_argument("demo", type=Path, nargs="+", help="Démo GOTV .dem ou archive HLTV .rar")
-    parser.add_argument("--type", choices=["all", *dict.fromkeys(KINDS.values())], default="all")
+    parser.add_argument("--type", choices=["all", *dict.fromkeys(KINDS.values()), COMBO_KIND], default="all")
     parser.add_argument("--map", help="Partie du nom de fichier .dem à sélectionner dans l’archive")
     parser.add_argument("--output", type=Path, default=ROOT / "exports", help="Dossier parent des galeries")
     parser.add_argument("--csdm", type=Path, help="Dossier d’installation de CS Demo Manager")

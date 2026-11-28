@@ -20,6 +20,7 @@ from uuid import uuid4
 from callout_zones import change_zone, read_zones
 from demo_imports import read_demo_imports
 from grenade_data import UTILITY_KINDS
+from utility_combos import COMBO_KIND
 from job_control import JobCancelled, JobControl, job_checkpoint
 from job_log import bind_job_log, create_job_log, current_job_log
 from clip_library import (
@@ -33,7 +34,9 @@ from compilation_library import (
 )
 import youtube_publish
 from explorer_window import show_in_explorer
+from combo_analysis import analyze_combos
 from compilation_capture import MissingDemos, prepare_hq_clips
+from compilation_items import expand, hq_references, read_entries, render_items
 from compilation_video import (COMPILATION_FOLDER, DESCRIPTION_MAX, MAX_CLIPS, compilation_base, compilation_versions,
                                generate_compilation, render_platform_versions)
 from portrait_video import existing_portrait, generate_portrait, portrait_folder
@@ -257,7 +260,7 @@ class App:
             limit = data.get("limit")
             capture_mode = data.get("captureMode", "potential")
             score_threshold = data.get("scoreThreshold")
-            if mode == "clips" and (not isinstance(kind, str) or (kind != "all" and kind not in UTILITY_KINDS)):
+            if mode == "clips" and (not isinstance(kind, str) or (kind not in ("all", COMBO_KIND) and kind not in UTILITY_KINDS)):
                 raise ValueError("Type d’utilitaire invalide.")
             if member is not None:
                 sources = self.selection["sources"]
@@ -431,24 +434,19 @@ class App:
             return {"busy": self.busy(), "running": running, "phase": (self.job.get("messages") or [""])[-1] if running else None,
                     "error": self.job.get("error") if mine else None,
                     "file": self.job.get("file") if mine and self.job["state"] == "complete" else None,
+                    "analysis": self.job.get("analysis") if mine and self.job["state"] == "complete" else None,
+                    "jobId": self.job.get("id") if mine else None,
                     "missingDemos": self.job.get("missingDemos") if mine else None}
 
     def start_compilation(self, data):
-        entries = data.get("clips")
-        if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_CLIPS:
-            raise ValueError(f"Choisis entre 1 et {MAX_CLIPS} clips.")
+        entries = read_entries(data.get("clips"))
         with self.lock:
             if self.busy():
                 raise ValueError("Un export ou une sélection est déjà en cours.")
-            items = []
-            for entry in entries:
-                if not isinstance(entry, dict):
-                    raise ValueError("Clip invalide.")
-                clip_file, map_name, clip = find_library_clip(self.output, entry.get("exportId"), entry.get("file"))
-                title = entry.get("title")
-                title = title.strip()[:40] if isinstance(title, str) and title.strip() else "Lineup"
-                items.append({"file": clip_file, "clip": clip, "map": map_name, "title": title,
-                              "reference": {"exportId": entry.get("exportId"), "file": entry.get("file")}})
+            # Each entry is a clip, a POV, a combo's camera angle or its utilities: one segment per piece of video.
+            segments = expand(self.output, entries)
+            if not 1 <= len(segments) <= MAX_CLIPS:
+                raise ValueError(f"Choisis entre 1 et {MAX_CLIPS} clips.")
             description = data.get("description")
             description = description.strip()[:DESCRIPTION_MAX] if isinstance(description, str) else ""
 
@@ -456,26 +454,50 @@ class App:
 
             def render_compilation(report):
                 if recapture:
-                    # Clips are captured again in 1080p with the enemy POV; captures already made are reused.
+                    # Clips and combo parts are captured again in 1080p, the throws with the enemy POV; captures
+                    # already made are reused.
                     try:
-                        hq = prepare_hq_clips(self.output, find_csdm(self.csdm), [item["reference"] for item in items],
-                                              report)
+                        prepare_hq_clips(self.output, find_csdm(self.csdm), hq_references(segments), report)
                     except MissingDemos as error:
                         with self.lock:
                             self.job["missingDemos"] = error.missing
                         raise
-                    for item in items:
-                        if found := hq.get((item["reference"]["exportId"], item["reference"]["file"])):
-                            item["file"] = found["file"]
-                            # The new capture's timing replaces the library clip's.
-                            item["clip"] = {key: value for key, value in item["clip"].items() if key not in ("pov", "povs")}
-                            item["clip"]["povs"] = found["povs"]
+                items = render_items(self.output, segments, report)
+                if not items:
+                    raise ValueError("Aucun clip à monter dans cette liste.")
                 target = generate_compilation(self.output, items, report, description)
                 return {"file": target.name}
 
             return self.start_job(render_compilation, log_kind="compilation", controllable=True,
-                                  description=f"Compilation 9:16 · {len(items)} clips · réenregistrement {'oui' if recapture else 'non'}",
+                                  description=f"Compilation 9:16 · {len(segments)} segments · réenregistrement {'oui' if recapture else 'non'}",
                                   compilation=True)
+
+    def start_combo_analysis(self, data):
+        """Looks for the combos of the clips of a compilation list, importing their demos again when needed."""
+        references = data.get("clips")
+        if not isinstance(references, list) or not 1 <= len(references) <= 2 * MAX_CLIPS:
+            raise ValueError("Ajoute d’abord des clips à la compilation.")
+        clips = []
+        for reference in references:
+            if not isinstance(reference, dict):
+                raise ValueError("Clip invalide.")
+            find_library_clip(self.output, reference.get("exportId"), reference.get("file"))
+            clips.append({"exportId": reference["exportId"], "file": reference["file"]})
+        with self.lock:
+            if self.busy():
+                raise ValueError("Un export ou une compilation est déjà en cours.")
+
+            def analyse(report):
+                try:
+                    links = analyze_combos(self.output, find_csdm(self.csdm), clips, report)
+                except MissingDemos as error:
+                    with self.lock:
+                        self.job["missingDemos"] = error.missing
+                    raise
+                return {"analysis": links}
+
+            return self.start_job(analyse, log_kind="compilation", controllable=True,
+                                  description=f"Analyse des combos · {len(clips)} clips", compilation=True)
 
     def start_platform_versions(self, data):
         """Renders the three platform versions of an existing compilation, next to its videos."""
@@ -885,6 +907,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.json_response(app.remove_replay(data))
             elif self.path == "/api/replays/reanalyze":
                 self.json_response({"job": app.reanalyze_replay(data)}, HTTPStatus.ACCEPTED)
+            elif self.path == "/api/compilation/analyze":
+                self.json_response({"job": app.start_combo_analysis(data)}, HTTPStatus.ACCEPTED)
             elif self.path == "/api/compilation":
                 self.json_response({"job": app.start_compilation(data)}, HTTPStatus.ACCEPTED)
             elif self.path == "/api/youtube/connect":

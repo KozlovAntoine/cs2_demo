@@ -352,9 +352,10 @@ function suggestionCard(suggestion, published) {
 }
 
 function useSuggestion(ids) {
-    if (state.ids.length && state.ids.join() !== ids.join()
-        && !confirm(`Remplacer les ${state.ids.length} clips de la nouvelle compilation par cette suggestion ?`)) return false;
-    state.ids = [...ids];
+    const current = state.items.map((item) => item.id);
+    if (current.length && current.join() !== ids.join()
+        && !confirm(`Remplacer les ${current.length} éléments de la nouvelle compilation par cette suggestion ?`)) return false;
+    state.items = ids.map((id) => ({ id, part: "clip" }));
     state.active = true;
     state.description = "";
     state.descriptionEdited = false;

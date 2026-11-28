@@ -118,9 +118,10 @@ def held_buttons(samples, start_tick, tick_rate):
 
 
 def add_held_keys(demo, clips, tick_rate):
-    """Records in each clip's lineup when its thrower holds each button, from the clip start to just after the throw."""
+    """Records in each clip's lineup when its thrower holds each button, from the clip start to just after the throw
+    (the last throw of a combo)."""
     tail = round(tick_rate * HELD_TAIL_SECONDS)
-    windows = {id(clip): range(max(0, clip["startTick"]), clip["launchTick"] + tail + 1)
+    windows = {id(clip): range(max(0, clip["startTick"]), clip.get("lastLaunchTick", clip["launchTick"]) + tail + 1)
                for clip in clips if clip.get("lineup")}
     if not windows:
         return

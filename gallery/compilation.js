@@ -11,21 +11,42 @@ const COMPILATION_KIND_WORDS = {
     flash: ["flash", "flashes", "#cs2flashes"],
     molo: ["molotov", "molotovs", "#cs2molotov"],
     he: ["HE grenade", "HE grenades", "#cs2nades"],
+    combo: ["utility combo", "utility combos", "#cs2utility"],
 };
+
+// The list is made of items, each a library clip and the part of it to show:
+// - "clip": a throw's whole clip;
+// - "pov": the thrower's view only (a throw's lineup, or a combo's throws);
+// - "view": a combo's camera angle (or its 3/4 views);
+// - "throws": a combo's utilities, each as a normal clip; "skip" lists the ones switched off.
+// Any item can be switched off ("off") without leaving the list.
+const COMPILATION_PARTS = ["clip", "pov", "view", "throws"];
+
+function readCompilationItems(saved) {
+    if (Array.isArray(saved.items)) {
+        return saved.items.filter((item) => typeof item?.id === "string" && COMPILATION_PARTS.includes(item.part))
+            .map((item) => ({
+                id: item.id, part: item.part, ...(item.off === true ? { off: true } : {}),
+                ...(Array.isArray(item.skip) ? { skip: item.skip.filter(Number.isInteger) } : {}),
+            }));
+    }
+    // Selections saved before the items: a list of whole clips.
+    return Array.isArray(saved.ids) ? saved.ids.filter((id) => typeof id === "string").map((id) => ({ id, part: "clip" })) : [];
+}
 
 function loadCompilationState() {
     try {
         const saved = JSON.parse(localStorage.getItem(COMPILATION_STORAGE_KEY));
-        if (saved && typeof saved.active === "boolean" && Array.isArray(saved.ids)) {
+        if (saved && typeof saved.active === "boolean") {
             const edited = saved.descriptionEdited === true && typeof saved.description === "string";
             return {
-                active: saved.active, ids: saved.ids.filter((id) => typeof id === "string"),
+                active: saved.active, items: readCompilationItems(saved),
                 description: edited ? saved.description : "", descriptionEdited: edited,
                 recapture: saved.recapture !== false,
             };
         }
     } catch { }
-    return { active: false, ids: [], description: "", descriptionEdited: false, recapture: true };
+    return { active: false, items: [], description: "", descriptionEdited: false, recapture: true };
 }
 
 function saveCompilationState(state) {
@@ -48,7 +69,11 @@ function compilationCallout(clip, match) {
     return name === "À définir" ? "" : name;
 }
 
-// The selected clips still present in the library, in the saved order.
+function isComboClip(clip) {
+    return clip?.kind === "combo" && Array.isArray(clip.throws);
+}
+
+// The items still present in the library, in the saved order: [{ item, clip, match }].
 function compilationEntries(catalogue, state) {
     const clips = new Map();
     for (const match of catalogue?.matches ?? []) {
@@ -57,7 +82,156 @@ function compilationEntries(catalogue, state) {
             if (id) clips.set(id, { clip, match });
         }
     }
-    return state ? state.ids.map((id) => clips.get(id)).filter(Boolean) : [];
+    if (!state) return [];
+    return state.items.flatMap((item) => {
+        const found = clips.get(item.id);
+        if (!found) return [];
+        // A combo shows its parts, a throw its clip or its POV.
+        if (isComboClip(found.clip) ? item.part === "clip" : ["view", "throws"].includes(item.part)) return [];
+        return [{ item, ...found }];
+    });
+}
+
+// Keeps only the items still in the library, so a deleted clip leaves the list.
+function pruneCompilationItems(state, entries) {
+    state.items = entries.map(({ item }) => item);
+}
+
+function hasCompilationClip(state, clip) {
+    const id = compilationClipId(clip);
+    return state.items.some((item) => item.id === id && item.part !== "pov") || (isComboClip(clip)
+        && state.items.some((item) => item.id === id));
+}
+
+// A throw adds its clip; a combo adds its POV, its camera angle and its utilities, all switched on.
+function compilationItemsFor(clip) {
+    const id = compilationClipId(clip);
+    return isComboClip(clip) ? [{ id, part: "pov" }, { id, part: "view" }, { id, part: "throws" }] : [{ id, part: "clip" }];
+}
+
+function toggleCompilationItems(state, clip) {
+    const id = compilationClipId(clip);
+    if (!id) return;
+    if (hasCompilationClip(state, clip)) {
+        state.items = state.items.filter((item) => item.id !== id || (!isComboClip(clip) && item.part === "pov"));
+    } else {
+        state.items.push(...compilationItemsFor(clip));
+    }
+}
+
+// The POV of a throw, as its own item, just after the throw's clip when it is in the list.
+function toggleCompilationPov(state, clip) {
+    const id = compilationClipId(clip);
+    if (!id || isComboClip(clip)) return;
+    const index = state.items.findIndex((item) => item.id === id && item.part === "pov");
+    if (index >= 0) {
+        state.items.splice(index, 1);
+        return;
+    }
+    const after = state.items.findIndex((item) => item.id === id && item.part === "clip");
+    if (after >= 0) state.items.splice(after + 1, 0, { id, part: "pov" });
+    else state.items.push({ id, part: "pov" });
+}
+
+function hasCompilationPov(state, clip) {
+    const id = compilationClipId(clip);
+    return state.items.some((item) => item.id === id && item.part === "pov");
+}
+
+function moveCompilationItem(state, item, offset) {
+    const index = state.items.indexOf(item);
+    const target = index + offset;
+    if (index < 0 || target < 0 || target >= state.items.length) return;
+    [state.items[index], state.items[target]] = [state.items[target], state.items[index]];
+}
+
+function removeCompilationItem(state, item) {
+    state.items = state.items.filter((other) => other !== item);
+}
+
+// The pieces of video an item makes, each one a segment of the compilation.
+function entrySegments({ item, clip }) {
+    if (item.off) return 0;
+    if (item.part !== "throws") return 1;
+    return clip.throws.filter((_, index) => !item.skip?.includes(index)).length;
+}
+
+function compilationSegmentCount(entries) {
+    return entries.reduce((total, entry) => total + entrySegments(entry), 0);
+}
+
+// The entries that end up in the video, for the post text.
+function activeCompilationEntries(entries) {
+    return entries.filter((entry) => entrySegments(entry) > 0);
+}
+
+// Combos are numbered in the order they appear in the list: "Combo 1.2" is the second utility of the first combo.
+function compilationComboNumbers(entries) {
+    const numbers = new Map();
+    for (const { item, clip } of entries) {
+        if (isComboClip(clip) && !numbers.has(item.id)) numbers.set(item.id, numbers.size + 1);
+    }
+    return numbers;
+}
+
+const COMPILATION_THROW_LABELS = { smoke: "Smoke", flash: "Flash", molo: "Molotov", he: "HE" };
+
+function compilationPartLabel({ item, clip }, numbers) {
+    const number = numbers.get(item.id);
+    if (item.part === "pov") return number ? `POV combo ${number}` : "POV";
+    if (item.part === "view") return `${clip.combo?.mode === "shared" ? "Caméra angle" : "Vues 3/4"} ${number}`;
+    if (item.part === "throws") return `Combo ${number}`;
+    return "";
+}
+
+// What a list row adds for its item: the on/off switch, the part's badge and, for a combo's utilities, one switch
+// per utility.
+function compilationItemControls(entry, numbers, onChange) {
+    const { item, clip } = entry;
+    const toggle = document.createElement("input");
+    toggle.type = "checkbox";
+    toggle.className = "compilation-item-toggle";
+    toggle.checked = !item.off;
+    toggle.title = item.off ? "Activer dans la compilation" : "Désactiver sans retirer";
+    toggle.setAttribute("aria-label", toggle.title);
+    toggle.addEventListener("click", (event) => event.stopPropagation());
+    toggle.addEventListener("change", () => {
+        if (toggle.checked) delete item.off;
+        else item.off = true;
+        onChange();
+    });
+    const label = compilationPartLabel(entry, numbers);
+    let badge = null;
+    if (label) {
+        badge = document.createElement("span");
+        badge.className = "compilation-part";
+        badge.textContent = label;
+    }
+    let throws = null;
+    if (item.part === "throws") {
+        throws = document.createElement("span");
+        throws.className = "compilation-throws";
+        clip.throws.forEach((throw_, index) => {
+            const option = document.createElement("label");
+            option.className = "compilation-throw";
+            const box = document.createElement("input");
+            box.type = "checkbox";
+            box.checked = !item.skip?.includes(index);
+            box.disabled = Boolean(item.off);
+            box.addEventListener("change", () => {
+                const skip = new Set(item.skip ?? []);
+                if (box.checked) skip.delete(index);
+                else skip.add(index);
+                item.skip = [...skip].sort((a, b) => a - b);
+                if (!item.skip.length) delete item.skip;
+                onChange();
+            });
+            option.append(box, ` ${numbers.get(item.id)}.${index + 1} ${COMPILATION_THROW_LABELS[throw_.kind] ?? throw_.kind}`);
+            option.addEventListener("click", (event) => event.stopPropagation());
+            throws.append(option);
+        });
+    }
+    return { toggle, badge, throws };
 }
 
 /* ---------- Library tags shared by both pages: duplicates, potential favorites, compilation picks ---------- */
@@ -154,18 +328,84 @@ function compilationDescription(entries) {
 
 // The text shown for a selection: generated from the list until it is edited.
 function compilationText(state, entries) {
-    if (!state.descriptionEdited) state.description = compilationDescription(entries);
+    // One line per clip shown, however many of its parts are in the list.
+    const seen = new Set();
+    const clips = activeCompilationEntries(entries).filter(({ clip }) => {
+        const id = compilationClipId(clip);
+        if (seen.has(id)) return false;
+        seen.add(id);
+        return true;
+    });
+    if (!state.descriptionEdited) state.description = compilationDescription(clips);
     return state.description;
 }
 
 function compilationRequest(entries, description, recapture = true) {
     return {
         recapture,
-        clips: entries.map(({ clip, match }) => ({
-            exportId: clip.exportId, file: clip.file, title: compilationCallout(clip, match),
+        clips: activeCompilationEntries(entries).map(({ item, clip, match }) => ({
+            exportId: clip.exportId, file: clip.file, part: item.part, title: compilationCallout(clip, match),
+            ...(item.skip?.length ? { skip: item.skip } : {}),
         })),
         description: description.trim(),
     };
+}
+
+// The clips the "Analyser" button looks at: every throw of the list, once.
+function compilationAnalysisRequest(entries) {
+    const seen = new Set();
+    return {
+        clips: entries.filter(({ clip }) => !isComboClip(clip)).flatMap(({ clip }) => {
+            const id = compilationClipId(clip);
+            if (seen.has(id)) return [];
+            seen.add(id);
+            return [{ exportId: clip.exportId, file: clip.file }];
+        }),
+    };
+}
+
+// After the analysis: each throw gets its POV (switched off) and the combos it belongs to, just after it.
+function applyCompilationAnalysis(state, links) {
+    const items = [];
+    const present = new Set(state.items.map((item) => `${item.id}#${item.part}`));
+    const add = (item) => {
+        const key = `${item.id}#${item.part}`;
+        if (present.has(key)) return;
+        present.add(key);
+        items.push(item);
+    };
+    for (const item of state.items) {
+        items.push(item);
+        if (item.part !== "clip") continue;
+        add({ id: item.id, part: "pov", off: true });
+        for (const combo of links?.[item.id] ?? []) {
+            for (const part of ["pov", "view", "throws"]) add({ id: combo, part });
+        }
+    }
+    state.items = items;
+}
+
+// The analysis runs as a job; its links are applied once, after the page is loaded again with the new combos.
+const COMPILATION_ANALYSIS_KEY = "utilityCompilationAnalysis";
+
+function rememberCompilationAnalysis(jobId) {
+    try {
+        localStorage.setItem(COMPILATION_ANALYSIS_KEY, jobId);
+    } catch { }
+}
+
+function takeCompilationAnalysis(job, state) {
+    let pending;
+    try {
+        pending = localStorage.getItem(COMPILATION_ANALYSIS_KEY);
+    } catch { }
+    if (!pending || job?.jobId !== pending || !job.analysis) return false;
+    try {
+        localStorage.removeItem(COMPILATION_ANALYSIS_KEY);
+    } catch { }
+    applyCompilationAnalysis(state, job.analysis);
+    saveCompilationState(state);
+    return true;
 }
 
 // Matches whose demo is gone: what to look for on HLTV before importing them again.

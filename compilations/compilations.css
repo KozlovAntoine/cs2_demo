@@ -13,7 +13,7 @@
 .comp-draft-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 460px); gap: 18px 24px; align-items: start; }
 .comp-draft-list { display: grid; gap: 4px; max-height: 470px; margin: 0; padding: 0; overflow-y: auto; list-style: none; counter-reset: comp; }
 .comp-draft-list li {
-  display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 10px;
+  display: grid; grid-template-columns: 22px auto minmax(0, 1fr) auto; align-items: center; gap: 10px;
   padding: 5px 6px; border-radius: 8px; counter-increment: comp;
 }
 .comp-draft-list li:hover { background: var(--hover); }
@@ -24,6 +24,15 @@
 .comp-draft-list small::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--tint, var(--muted)); vertical-align: 1px; }
 .comp-item-actions { display: flex; gap: 3px; }
 .comp-item-actions .zone-button { width: 28px; min-height: 28px; padding: 0; font-size: .8rem; }
+.comp-item-actions .comp-pov-button { width: auto; padding: 0 8px; }
+/* A switched-off item stays in the list, dimmed. */
+.comp-item-body { min-width: 0; }
+.comp-draft-list li.is-off .comp-item-body { opacity: .45; }
+.comp-draft-list .compilation-item-toggle { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.comp-draft-list .compilation-part { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); font-size: .72rem; font-weight: 500; vertical-align: 1px; }
+.comp-draft-list .compilation-throws { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 3px 0 0 82px; color: var(--muted); font-size: .78rem; }
+.comp-draft-list .compilation-throw { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.comp-draft-list .compilation-throw input { margin: 0; accent-color: var(--accent); }
 
 .comp-caption { display: grid; gap: 6px; }
 .comp-caption-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; font-size: .88rem; }

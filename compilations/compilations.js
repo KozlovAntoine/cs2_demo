@@ -3,8 +3,8 @@
 // The library catalogue is slow to build: the history does not wait for it.
 let catalogue;
 const navigation = window.parent !== window ? window.parent.utilityNavigation : undefined;
-const KIND_LABELS = { smoke: "Smoke", flash: "Flash", molo: "Molotov", he: "HE" };
-const KIND_COLORS = { smoke: "#c4cad4", flash: "#ebcb52", molo: "#ee7b4c", he: "#d9719e" };
+const KIND_LABELS = { smoke: "Smoke", flash: "Flash", molo: "Molotov", he: "HE", combo: "Combo" };
+const KIND_COLORS = { smoke: "#c4cad4", flash: "#ebcb52", molo: "#ee7b4c", he: "#d9719e", combo: "#6fd3a8" };
 const PLATFORM_LABELS = { youtube: "YouTube", tiktok: "TikTok", instagram: "Instagram" };
 const VERSION_ORDER = ["tiktok", "instagram", "youtube"];
 const PLATFORM_HINTS = {
@@ -82,20 +82,28 @@ function renderDraft() {
         byId("comp-draft-empty").textContent = "Chargement de la sélection…";
         byId("comp-draft-body").hidden = true;
         byId("comp-clear").hidden = true;
+        byId("comp-analyze").hidden = true;
         return;
     }
     const list = entries();
     // Clips deleted from the library leave the selection.
-    state.ids = list.map(({ clip }) => compilationClipId(clip));
+    pruneCompilationItems(state, list);
     renderDescription(list);
     persist();
-    byId("comp-draft-count").textContent = list.length ? `${list.length} ${list.length === 1 ? "clip" : "clips"}` : "";
+    const segments = compilationSegmentCount(list);
+    const numbers = compilationComboNumbers(list);
+    byId("comp-draft-count").textContent = list.length ? `${segments} ${segments === 1 ? "clip" : "clips"}` : "";
     byId("comp-draft-empty").hidden = list.length > 0;
     byId("comp-draft-body").hidden = list.length === 0;
     byId("comp-clear").hidden = list.length === 0;
-    byId("comp-draft-list").replaceChildren(...list.map(({ clip, match }, index) => {
-        const item = document.createElement("li");
-        item.style.setProperty("--tint", KIND_COLORS[clip.kind] ?? "");
+    byId("comp-analyze").hidden = list.length === 0;
+    byId("comp-analyze").disabled = !list.some(({ clip }) => !isComboClip(clip)) || byId("comp-start").dataset.busy === "true";
+    byId("comp-draft-list").replaceChildren(...list.map((entry, index) => {
+        const { item, clip, match } = entry;
+        const row = document.createElement("li");
+        row.style.setProperty("--tint", KIND_COLORS[clip.kind] ?? "");
+        row.classList.toggle("is-off", Boolean(item.off));
+        const { toggle, badge, throws } = compilationItemControls(entry, numbers, renderDraft);
         const image = document.createElement("img");
         image.alt = "";
         image.loading = "lazy";
@@ -104,35 +112,51 @@ function renderDraft() {
         const text = document.createElement("div");
         const title = document.createElement("strong");
         title.textContent = compilationCallout(clip, match) || "Zone à définir";
+        if (badge) title.append(" ", badge);
         const details = document.createElement("small");
         details.textContent = [compilationMapLabel(match.map), KIND_LABELS[clip.kind], clip.player, clip.team]
             .filter(Boolean).join(" · ");
         text.append(title, details);
         const open = clipOpenButton(clip, image, text, () => openClipPlayer(list, index));
+        // The utilities' switches sit under the button that plays the clip, not inside it.
+        const body = document.createElement("div");
+        body.className = "comp-item-body";
+        body.append(open);
+        if (throws) body.append(throws);
         const controls = document.createElement("span");
         controls.className = "comp-item-actions";
-        for (const [label, name, action, disabled] of [
-            ["↑", "Monter", () => move(index, -1), index === 0],
-            ["↓", "Descendre", () => move(index, 1), index === list.length - 1],
-            ["✕", "Retirer", () => { state.ids.splice(index, 1); renderDraft(); }, false],
-        ]) {
+        const actions = [
+            ["↑", "Monter", () => moveCompilationItem(state, item, -1), index === 0],
+            ["↓", "Descendre", () => moveCompilationItem(state, item, 1), index === list.length - 1],
+            ["✕", "Retirer", () => removeCompilationItem(state, item), false],
+        ];
+        // A throw's whole clip can bring its POV as an item of its own, to move anywhere in the list.
+        if (item.part === "clip") {
+            const pov = hasCompilationPov(state, clip);
+            actions.unshift([pov ? "✓ POV" : "+ POV", pov ? "Retirer la POV" : "Ajouter la POV du lanceur",
+                () => toggleCompilationPov(state, clip), false, "comp-pov-button"]);
+        }
+        for (const [label, name, action, disabled, className] of actions) {
             const button = document.createElement("button");
             button.type = "button";
-            button.className = "zone-button";
+            button.className = ["zone-button", className].filter(Boolean).join(" ");
             button.textContent = label;
             button.title = `${name} · ${clip.player}`;
             button.setAttribute("aria-label", button.title);
             button.disabled = disabled;
-            button.addEventListener("click", action);
+            button.addEventListener("click", () => {
+                action();
+                renderDraft();
+            });
             controls.append(button);
         }
-        item.append(open, controls);
-        return item;
+        row.append(toggle, body, controls);
+        return row;
     }));
     const start = byId("comp-start");
-    const tooMany = list.length > COMPILATION_MAX_CLIPS;
-    start.disabled = !list.length || tooMany || start.dataset.busy === "true";
-    start.textContent = list.length ? `Générer les 3 versions (${list.length} ${list.length === 1 ? "clip" : "clips"})`
+    const tooMany = segments > COMPILATION_MAX_CLIPS;
+    start.disabled = !segments || tooMany || start.dataset.busy === "true";
+    start.textContent = segments ? `Générer les 3 versions (${segments} ${segments === 1 ? "clip" : "clips"})`
         : "Générer les 3 versions";
     if (tooMany) showStatus(`${COMPILATION_MAX_CLIPS} clips au maximum par compilation.`, true);
 }
@@ -203,13 +227,6 @@ player.addEventListener("close", () => {
     playerVideo.load();
 });
 
-function move(index, offset) {
-    const target = index + offset;
-    if (target < 0 || target >= state.ids.length) return;
-    [state.ids[index], state.ids[target]] = [state.ids[target], state.ids[index]];
-    renderDraft();
-}
-
 function showStatus(text, error = false) {
     const status = byId("comp-status");
     status.textContent = text;
@@ -217,6 +234,11 @@ function showStatus(text, error = false) {
 }
 
 function showJob(job) {
+    // The analysis found the combos: they are in the library once the page is loaded again.
+    if (takeCompilationAnalysis(job, state)) {
+        location.reload();
+        return;
+    }
     const start = byId("comp-start");
     start.dataset.busy = String(Boolean(job?.busy));
     if (job?.error) showStatus(job.error, true);
@@ -255,8 +277,23 @@ byId("comp-recapture").addEventListener("change", (event) => {
     state.recapture = event.target.checked;
     persist();
 });
+byId("comp-analyze").addEventListener("click", async () => {
+    byId("comp-start").dataset.busy = "true";
+    showStatus("Recherche des combos…");
+    renderDraft();
+    try {
+        const { job } = await request("/api/compilation/analyze", compilationAnalysisRequest(entries()));
+        rememberCompilationAnalysis(job.id);
+    } catch (error) {
+        byId("comp-start").dataset.busy = "false";
+        showStatus(error.message, true);
+        renderDraft();
+        return;
+    }
+    refreshJob();
+});
 byId("comp-clear").addEventListener("click", () => {
-    state.ids = [];
+    state.items = [];
     state.descriptionEdited = false;
     renderDraft();
 });

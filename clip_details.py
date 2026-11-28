@@ -80,7 +80,8 @@ def fill_details(output, items, report):
     for item in items:
         reference = item.get("reference") or {}
         export_id, filename = reference.get("exportId"), reference.get("file")
-        if not export_id or not missing(item["clip"]):
+        # The pieces of a combo carry the combo's details already.
+        if not export_id or item.get("derived") or not missing(item["clip"]):
             continue
         if details := read_details(output, export_id, filename):
             item["clip"] = apply_details(item["clip"], details)

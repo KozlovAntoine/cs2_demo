@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from clip_library import FAVORITE_SUGGESTIONS, library_catalogue
 from favorite_throw_context import CONTEXT_FOLDER, READABLE_VERSIONS
+from grenade_data import UTILITY_KINDS
 
 try:
     import numpy as np
@@ -53,6 +54,9 @@ def read_throws(output):
     throws = []
     for match in library_catalogue(output)["matches"]:
         for clip in match["clips"]:
+            if clip.get("kind") not in UTILITY_KINDS:
+                # Combos are captured without a score.
+                continue
             key = f"{clip['exportId']}/{clip['file']}"
             demo = Path(clip["source"]).stem.casefold()
             throws.append(Throw(match["map"], clip, context_by_demo.get(demo, {}).get(key, {})))

@@ -11,6 +11,7 @@ const kinds = {
     flash: { label: "Flash", color: "#ebcb52" },
     molo: { label: "Molotov", color: "#ee7b4c" },
     he: { label: "HE", color: "#d9719e" },
+    combo: { label: "Combo", color: "#6fd3a8" },
 };
 const mouseModes = { left: "Clic gauche", middle: "Clic milieu · gauche + droite", right: "Clic droit" };
 const RARE_BELOW = 2;
@@ -353,7 +354,8 @@ async function refreshPortrait(clip) {
 }
 
 function showLineup(clip) {
-    const lineup = clip?.lineup;
+    // A combo is thrown from one spot: its first throw gives the position and the keys.
+    const lineup = clip?.kind === "combo" ? clip.throws?.[0]?.lineup : clip?.lineup;
     const controls = lineup?.controls;
     const badges = [];
     if (controls?.mouse && Object.hasOwn(mouseModes, controls.mouse)) {
@@ -448,6 +450,7 @@ function renderClipMeta(clip) {
     if (badge) meta.append(" · ", badge);
     const effect = effectLabel(clip);
     if (effect) meta.append(` · ${effect}`);
+    if (clip.kind === "combo") meta.append(` · ${comboSummary(clip)}`);
     const twin = favoriteTwin(clip) ?? clip.duplicateClips?.[0];
     if (twin) {
         const link = document.createElement("button");
@@ -458,6 +461,16 @@ function renderClipMeta(clip) {
         link.addEventListener("click", () => selectClip(twin, true));
         meta.append(" · ", link);
     }
+}
+
+// "Smoke + Smoke + Flash · angle commun à 9,1 m" or "… · 3 vues 3/4".
+function comboSummary(clip) {
+    const throws = (clip.throws ?? []).map((throw_) => kinds[throw_.kind]?.label ?? throw_.kind).join(" + ");
+    const cameras = clip.combo?.cameras ?? [];
+    const view = clip.combo?.mode === "shared" && cameras[0]
+        ? `angle commun à ${(cameras[0].height * 0.0254).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} m`
+        : `${cameras.length} vues 3/4`;
+    return [throws, view].filter(Boolean).join(" · ");
 }
 
 function selectClip(clip, autoplay = false) {
@@ -638,10 +651,13 @@ function renderRadarAnchorLinks(anchor) {
     const endpoint = pointSelect.value === "impact" ? "launch" : "impact";
     const label = endpoint === "launch" ? "Départ" : "Activation";
     const lower = levelSelect.value === "lower";
-    for (const clip of anchor.clips) {
-        const position = radarPosition(clip[endpoint], radar);
+    // A combo has one line to the landing of each of its utilities.
+    const routes = anchor.clips.flatMap((clip) => clip.kind === "combo" && endpoint === "impact" && clip.throws?.length
+        ? clip.throws.map((throw_) => ({ clip, point: throw_.impact, tint: kinds[throw_.kind]?.color }))
+        : [{ clip, point: clip[endpoint], tint: kinds[clip.kind].color }]);
+    for (const { clip, point: endpointPosition, tint } of routes) {
+        const position = radarPosition(endpointPosition, radar);
         if (!position) continue;
-        const tint = kinds[clip.kind].color;
         const dx = anchor.position.left - position.left;
         const dy = anchor.position.top - position.top;
         const line = document.createElement("button");
@@ -725,7 +741,8 @@ function heatmapPositions(radar, lower, timed) {
     const query = clipSearch?.value.trim().toLocaleLowerCase("fr");
     const available = !activeStatusFilters.size && !frequencySelect?.value
         ? [...filtered, ...indexed.filter((throw_) => matchesThrowSelection(throw_, query))] : filtered;
-    return available.flatMap((clip) => {
+    // Each utility of a combo is counted through its own throw.
+    return available.filter((clip) => clip.kind !== "combo").flatMap((clip) => {
         const position = radarPosition(clip.impact, radar);
         if (position?.lower !== lower) return [];
         const occurrences = selectedSide ? matchingSideOccurrences(clip) : undefined;
@@ -2059,9 +2076,10 @@ function libraryCompilationEntries() {
     return compilationEntries(catalogue, compilationState);
 }
 
+// The position of a clip in the list, from 0, or -1.
 function compilationIndex(clip) {
     const id = clipId(clip);
-    return compilationState?.active && id ? compilationState.ids.indexOf(id) : -1;
+    return compilationState?.active && id ? compilationState.items.findIndex((item) => item.id === id) : -1;
 }
 
 function renderCompilationDescription(entries) {
@@ -2074,11 +2092,18 @@ function renderCompilationDescription(entries) {
 
 function syncCompilationClip() {
     const button = byId("compilation-toggle-clip");
+    const povButton = byId("compilation-toggle-pov");
     if (!button || !compilationState) return;
     button.hidden = !compilationState.active || !selected?.exportId;
     const position = compilationIndex(selected);
-    button.textContent = position >= 0 ? `✓ Compilation #${position + 1}` : "+ Compilation";
-    button.setAttribute("aria-pressed", String(position >= 0));
+    const added = Boolean(selected) && hasCompilationClip(compilationState, selected);
+    button.textContent = added ? `✓ Compilation #${position + 1}` : "+ Compilation";
+    button.setAttribute("aria-pressed", String(added));
+    // A combo brings its own POV; a throw can add its POV as an item of its own.
+    povButton.hidden = button.hidden || isComboClip(selected);
+    const pov = Boolean(selected) && hasCompilationPov(compilationState, selected);
+    povButton.textContent = pov ? "✓ POV" : "+ POV";
+    povButton.setAttribute("aria-pressed", String(pov));
     for (const row of list.querySelectorAll(".clip-row")) {
         const index = compilationIndex(visible[Number(row.dataset.index)]);
         let badge = row.querySelector(".compilation-badge");
@@ -2093,14 +2118,6 @@ function syncCompilationClip() {
         }
         badge.textContent = `#${index + 1}`;
     }
-}
-
-function moveCompilationClip(index, offset) {
-    const ids = compilationState.ids;
-    const target = index + offset;
-    if (target < 0 || target >= ids.length) return;
-    [ids[index], ids[target]] = [ids[target], ids[index]];
-    renderCompilation();
 }
 
 function openCompilationClip({ clip, match }) {
@@ -2119,32 +2136,44 @@ function renderCompilation() {
     const { active } = compilationState;
     const entries = libraryCompilationEntries();
     // Clips deleted from the library leave the selection.
-    compilationState.ids = entries.map(({ clip }) => clipId(clip));
+    pruneCompilationItems(compilationState, entries);
     renderCompilationDescription(entries);
     saveCompilationState(compilationState);
+    const segments = compilationSegmentCount(entries);
+    const numbers = compilationComboNumbers(entries);
     byId("compilation-open").setAttribute("aria-pressed", String(active));
     byId("compilation-panel").hidden = !active;
-    byId("compilation-count").textContent = `${entries.length} ${entries.length === 1 ? "clip" : "clips"}`;
+    byId("compilation-count").textContent = `${segments} ${segments === 1 ? "clip" : "clips"}`;
     byId("compilation-empty").hidden = entries.length > 0;
-    byId("compilation-list").replaceChildren(...entries.map(({ clip, match }, index) => {
-        const item = document.createElement("li");
-        item.style.setProperty("--tint", kinds[clip.kind].color);
+    byId("compilation-analyze").disabled = !entries.some(({ clip }) => !isComboClip(clip))
+        || byId("compilation-start").dataset.busy === "true";
+    byId("compilation-list").replaceChildren(...entries.map((entry, index) => {
+        const { item, clip, match } = entry;
+        const row = document.createElement("li");
+        row.style.setProperty("--tint", kinds[clip.kind].color);
+        row.classList.toggle("is-off", Boolean(item.off));
+        const { toggle, badge, throws } = compilationItemControls(entry, numbers, renderCompilation);
         const open = document.createElement("button");
         open.type = "button";
         open.className = "compilation-clip";
         const title = document.createElement("strong");
         title.textContent = compilationCallout(clip, match) || "Zone à définir";
+        if (badge) title.append(" ", badge);
         const details = document.createElement("small");
         details.textContent = `${mapLabel(match.map)} · ${kinds[clip.kind].label} · ${clip.player}`;
         open.append(dot(), title, details);
         open.setAttribute("aria-current", String(clip === selected));
         open.addEventListener("click", () => openCompilationClip({ clip, match }));
+        const body = document.createElement("span");
+        body.className = "compilation-item-body";
+        body.append(open);
+        if (throws) body.append(throws);
         const controls = document.createElement("span");
         controls.className = "compilation-item-actions";
         for (const [label, name, action, disabled] of [
-            ["↑", "Monter", () => moveCompilationClip(index, -1), index === 0],
-            ["↓", "Descendre", () => moveCompilationClip(index, 1), index === entries.length - 1],
-            ["✕", "Retirer", () => { compilationState.ids.splice(index, 1); renderCompilation(); }, false],
+            ["↑", "Monter", () => moveCompilationItem(compilationState, item, -1), index === 0],
+            ["↓", "Descendre", () => moveCompilationItem(compilationState, item, 1), index === entries.length - 1],
+            ["✕", "Retirer", () => removeCompilationItem(compilationState, item), false],
         ]) {
             const button = document.createElement("button");
             button.type = "button";
@@ -2153,30 +2182,35 @@ function renderCompilation() {
             button.title = `${name} · ${clip.player}`;
             button.setAttribute("aria-label", button.title);
             button.disabled = disabled;
-            button.addEventListener("click", action);
+            button.addEventListener("click", () => {
+                action();
+                renderCompilation();
+            });
             controls.append(button);
         }
-        item.append(open, controls);
-        return item;
+        row.append(toggle, body, controls);
+        return row;
     }));
     const start = byId("compilation-start");
-    const tooMany = entries.length > COMPILATION_MAX_CLIPS;
-    start.disabled = !entries.length || tooMany || start.dataset.busy === "true";
-    start.textContent = entries.length ? `Générer la compilation (${entries.length})` : "Générer la compilation";
+    const tooMany = segments > COMPILATION_MAX_CLIPS;
+    start.disabled = !segments || tooMany || start.dataset.busy === "true";
+    start.textContent = segments ? `Générer la compilation (${segments})` : "Générer la compilation";
     if (tooMany) byId("compilation-status").textContent = `${COMPILATION_MAX_CLIPS} clips au maximum par compilation.`;
     syncCompilationClip();
 }
 
 function toggleCompilationClip(clip = selected) {
-    const id = clipId(clip);
-    if (!compilationState?.active || !id) return;
-    const index = compilationState.ids.indexOf(id);
-    if (index >= 0) compilationState.ids.splice(index, 1);
-    else compilationState.ids.push(id);
+    if (!compilationState?.active || !clipId(clip)) return;
+    toggleCompilationItems(compilationState, clip);
     renderCompilation();
 }
 
 function showCompilationJob(state) {
+    // The analysis found the combos: they are in the library once the page is loaded again.
+    if (takeCompilationAnalysis(state, compilationState)) {
+        location.reload();
+        return;
+    }
     byId("compilation-start").dataset.busy = String(Boolean(state?.busy));
     byId("compilation-folder").hidden = !state?.file;
     byId("compilation-folder").dataset.file = state?.file ?? "";
@@ -2216,16 +2250,36 @@ byId("compilation-open").addEventListener("click", () => {
     if (compilationState.active) refreshCompilationJob();
 });
 byId("compilation-toggle-clip").addEventListener("click", () => toggleCompilationClip());
+byId("compilation-toggle-pov").addEventListener("click", () => {
+    if (!compilationState?.active || !clipId(selected)) return;
+    toggleCompilationPov(compilationState, selected);
+    renderCompilation();
+});
 byId("compilation-clear").addEventListener("click", () => {
-    compilationState.ids = [];
+    compilationState.items = [];
     renderCompilation();
 });
 byId("compilation-prefill").addEventListener("click", () => {
     const count = Math.max(1, Math.min(COMPILATION_MAX_CLIPS, byId("compilation-prefill-count").valueAsNumber || 1));
-    const best = visible.filter((clip) => clip.exportId && !compilationState.ids.includes(clipId(clip)))
+    const best = visible.filter((clip) => clip.exportId && !hasCompilationClip(compilationState, clip))
         .sort((a, b) => (b.potentialScore ?? 0) - (a.potentialScore ?? 0)).slice(0, count);
-    compilationState.ids.push(...best.map(clipId));
+    for (const clip of best) compilationState.items.push(...compilationItemsFor(clip));
     renderCompilation();
+});
+byId("compilation-analyze").addEventListener("click", async () => {
+    byId("compilation-start").dataset.busy = "true";
+    byId("compilation-status").textContent = "Recherche des combos…";
+    renderCompilation();
+    try {
+        const { job } = await request("/api/compilation/analyze", compilationAnalysisRequest(libraryCompilationEntries()));
+        rememberCompilationAnalysis(job.id);
+    } catch (error) {
+        byId("compilation-start").dataset.busy = "false";
+        byId("compilation-status").textContent = error.message;
+        renderCompilation();
+        return;
+    }
+    refreshCompilationJob();
 });
 byId("compilation-start").addEventListener("click", async () => {
     const payload = compilationRequest(libraryCompilationEntries(), byId("compilation-description").value,

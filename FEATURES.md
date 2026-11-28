@@ -54,6 +54,13 @@ CS2 Utilities is a local, browser-based application for turning Counter-Strike 2
 - Connect a YouTube channel and upload a compilation as a private Short from its history card; the Short's link is saved automatically. For TikTok and Instagram, **Publier ↗** copies the post text, opens the platform's upload page and shows the video in Explorer.
 - Write the post for TikTok, Instagram Reels and YouTube Shorts alongside the compilation: an English title line, one line per clip with its map, callout, utility and player, and hashtags. The text follows the list until it is edited, can be copied, and is saved as a `.txt` next to the video.
 
+## Utility combos
+
+- Detect combos while analysing each demo: one player throwing at least two smokes in a row from the same spot, with any flash, Molotov or HE thrown there in between (at most 5 s between throws, the thrower staying within less than 2 m of the first throw's spot, height included, at each throw and in between, read from the demo). Every combo is captured, without a score threshold; each of its utilities is also a normal throw. **Combos only** captures nothing else.
+- Record a combo in parts: the thrower's view from 3 s before the first throw to the last one, then fixed cameras that never follow the grenades. One camera faces the trajectories from the far side of the landings and sees every landing from 2 s before the first detonation to 2 s after the last; it is searched in the map geometry, read from CS2's own map files with 7-Zip and cached in `exports/.map-geometry/`, keeps whole smoke clouds and fires inside the 9:16 frame, looks nearly level (about 15°) and stays at most 7.6 m above the highest landing (`SHARED_VIEW_MAX_HEIGHT`). Without one, each utility gets its own 3/4 view from above, facing the thrower.
+- Show combos in the library under their own **Combo** type, with their utilities and camera height under the video and one radar line from the spot to each landing.
+- Build a compilation from an ordered list of items: whole clips, a clip's **POV** as an item of its own, a combo's **POV combo**, **camera angle** and **utilities** (each utility switchable). Any item can be switched off without leaving the list; switched-off items are neither captured in 1080p nor rendered. **Analyser** looks for the combos of the listed clips, importing their demos again for combos only when needed, then adds each clip's POV (off) and its combos.
+
 ## Round replays
 
 - List every demo with recorded player positions, including earlier imports, with match score, map, date, rounds, and disk usage.

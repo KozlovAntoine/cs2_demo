@@ -22,6 +22,7 @@ from job_control import JobCancelled, job_checkpoint
 from enemy_pov import clip_povs
 from job_log import current_job_log
 from replay_library import list_replays, saved_demo
+from utility_combos import detect_combos, is_combo, same_combo
 from utility_video import analyze_demo, clip_videos, create_video_job, describe_archive, load_demos, record_video, reserve_export
 
 
@@ -45,14 +46,16 @@ class MissingDemos(ValueError):
                          "ou décoche le réenregistrement pour utiliser les clips actuels.")
 
 
-def hq_paths(output, export_id, filename):
+def hq_paths(output, export_id, filename, part="clip"):
+    """A clip's 1080p capture and its details. A combo has one per part: "pov", "view" and "throw-<index>"."""
     folder = output / export_id / HQ_FOLDER
-    return folder / filename, folder / f"{Path(filename).stem}.json"
+    stem = Path(filename).stem if part == "clip" else f"{Path(filename).stem}-{part}"
+    return folder / f"{stem}.mp4", folder / f"{stem}.json"
 
 
-def read_hq(output, export_id, filename):
-    """The 1080p capture of a clip and its POV, when it was already made."""
-    video, meta = hq_paths(output, export_id, filename)
+def read_hq(output, export_id, filename, part="clip"):
+    """The 1080p capture of a clip (or of a combo's part) and its POV, when it was already made."""
+    video, meta = hq_paths(output, export_id, filename, part)
     try:
         data = json.loads(meta.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -153,8 +156,24 @@ def stage_demo(source, work):
     return target
 
 
+def combo_capture(entry, throws, tick_rate):
+    """The clip to capture for one part of a library combo: its saved cameras, the thrower found in the demo."""
+    combo = entry["clip"]
+    part = entry["part"]
+    if part.startswith("throw-"):
+        throw = combo["throws"][int(part.removeprefix("throw-"))]
+        reference = {**throw, "round": combo.get("round"), "player": combo.get("player")}
+        return next((item for item in throws if same_throw(reference, item)), None)
+    members = next((group for group in detect_combos(throws, tick_rate) if same_combo(group, combo)), None)
+    if not members:
+        return None
+    parts = [stage for stage in combo["combo"]["parts"] if (stage["name"] == "pov") == (part == "pov")]
+    return {**combo, "steamId": members[0]["steamId"], "povs": [], "combo": {**combo["combo"], "parts": parts},
+            "startTick": parts[0]["startTick"], "endTick": parts[-1]["endTick"]}
+
+
 def capture_group(output, installation, entries, sources, report):
-    """Analyses one demo, finds each clip's throw again, then captures them in one CS2 session."""
+    """Analyses one demo, finds each clip's throw (or combo) again, then captures them in one CS2 session."""
     log = current_job_log()
     for source in sources:
         job_checkpoint()
@@ -165,7 +184,10 @@ def capture_group(output, installation, entries, sources, report):
             _, tick_rate, throws, _ = analyze_demo(installation, demo, "all", work, enemy_pov=True)
             pairs = []
             for entry in entries:
-                throw = next((item for item in throws if same_throw(entry["clip"], item)), None)
+                if is_combo(entry["clip"]):
+                    throw = combo_capture(entry, throws, tick_rate)
+                else:
+                    throw = next((item for item in throws if same_throw(entry["clip"], item)), None)
                 if throw:
                     pairs.append((entry, throw))
             if not pairs:
@@ -184,7 +206,7 @@ def capture_group(output, installation, entries, sources, report):
             for number, (entry, throw) in enumerate(pairs, 1):
                 if not (video := videos.get(number)):
                     continue
-                target, meta = hq_paths(output, entry["exportId"], entry["file"])
+                target, meta = hq_paths(output, entry["exportId"], entry["file"], entry["part"])
                 target.parent.mkdir(exist_ok=True)
                 shutil.move(video, target)
                 meta.write_text(json.dumps({
@@ -197,16 +219,18 @@ def capture_group(output, installation, entries, sources, report):
 
 
 def prepare_hq_clips(output, installation, references, report):
-    """Makes sure each referenced clip has a 1080p capture. Returns {(exportId, file): {"file", "povs"}}."""
+    """Makes sure each referenced clip (or combo part, reference["part"]) has a 1080p capture.
+    Returns {(exportId, file, part): {"file", "povs"}}."""
     output = output.resolve()
     ready, todo = {}, []
     for reference in references:
-        key = (reference["exportId"], reference["file"])
+        key = (reference["exportId"], reference["file"], reference.get("part") or "clip")
         if hq := read_hq(output, *key):
             ready[key] = hq
         else:
-            catalogue, match, clip = library_entry(output, *key)
-            todo.append({"exportId": key[0], "file": key[1], "catalogue": catalogue, "match": match, "clip": clip})
+            catalogue, match, clip = library_entry(output, *key[:2])
+            todo.append({"exportId": key[0], "file": key[1], "part": key[2], "catalogue": catalogue, "match": match,
+                         "clip": clip})
     if not todo:
         return ready
     replays = list_replays(output)
@@ -239,7 +263,8 @@ def prepare_hq_clips(output, installation, references, report):
                 report("Réenregistrement", f"Capture impossible pour {entries[0]['match']['demo']} · {error}")
                 done, found = [], len(entries)
             for entry in done:
-                ready[(entry["exportId"], entry["file"])] = read_hq(output, entry["exportId"], entry["file"])
+                key = (entry["exportId"], entry["file"], entry["part"])
+                ready[key] = read_hq(output, *key)
             if len(done) < len(entries):
                 lost = len(entries) - len(done)
                 report("Réenregistrement", f"{lost} {'clip gardé' if lost == 1 else 'clips gardés'} en version actuelle"
