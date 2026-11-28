@@ -6,6 +6,7 @@ const navigation = window.parent !== window ? window.parent.utilityNavigation : 
 const KIND_LABELS = { smoke: "Smoke", flash: "Flash", molo: "Molotov", he: "HE" };
 const KIND_COLORS = { smoke: "#c4cad4", flash: "#ebcb52", molo: "#ee7b4c", he: "#d9719e" };
 const PLATFORM_LABELS = { youtube: "YouTube", tiktok: "TikTok", instagram: "Instagram" };
+const VERSION_ORDER = ["tiktok", "instagram", "youtube"];
 const PLATFORM_HINTS = {
     youtube: "https://youtube.com/shorts/…", tiktok: "https://www.tiktok.com/@…/video/…",
     instagram: "https://www.instagram.com/reel/…",
@@ -107,6 +108,7 @@ function renderDraft() {
         details.textContent = [compilationMapLabel(match.map), KIND_LABELS[clip.kind], clip.player, clip.team]
             .filter(Boolean).join(" · ");
         text.append(title, details);
+        const open = clipOpenButton(clip, image, text, () => openClipPlayer(list, index));
         const controls = document.createElement("span");
         controls.className = "comp-item-actions";
         for (const [label, name, action, disabled] of [
@@ -124,15 +126,82 @@ function renderDraft() {
             button.addEventListener("click", action);
             controls.append(button);
         }
-        item.append(image, text, controls);
+        item.append(open, controls);
         return item;
     }));
     const start = byId("comp-start");
     const tooMany = list.length > COMPILATION_MAX_CLIPS;
     start.disabled = !list.length || tooMany || start.dataset.busy === "true";
-    start.textContent = list.length ? `Générer la compilation (${list.length})` : "Générer la compilation";
+    start.textContent = list.length ? `Générer les 3 versions (${list.length} ${list.length === 1 ? "clip" : "clips"})`
+        : "Générer les 3 versions";
     if (tooMany) showStatus(`${COMPILATION_MAX_CLIPS} clips au maximum par compilation.`, true);
 }
+
+/* ---------- Lecteur de clip ---------- */
+
+const player = byId("clip-player");
+const playerVideo = byId("clip-player-video");
+let playerList = [];
+let playerIndex = 0;
+
+function clipOpenButton(clip, image, text, onOpen) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "comp-clip-open";
+    button.title = `Lire le clip · ${clip.player}`;
+    button.append(image, text);
+    button.addEventListener("click", onOpen);
+    return button;
+}
+
+// The list is [{ clip, match }]: the arrows move through the clips of the list the clip was opened from.
+function openClipPlayer(list, index) {
+    playerList = list.filter(({ clip }) => clip.video);
+    playerIndex = Math.max(0, playerList.indexOf(list[index]));
+    if (!playerList.length) return;
+    showPlayerClip();
+    if (!player.open) player.showModal();
+}
+
+function showPlayerClip() {
+    const { clip, match } = playerList[playerIndex];
+    byId("clip-player-title").textContent = `${compilationCallout(clip, match) || "Zone à définir"} · ${KIND_LABELS[clip.kind] ?? ""}`;
+    byId("clip-player-meta").textContent = [compilationMapLabel(match.map), clip.player, clip.team, `round ${clip.round}`,
+        clip.favorite && "★ favori", effectLabel(clip)].filter(Boolean).join(" · ");
+    byId("clip-player-position").textContent = playerList.length > 1 ? `${playerIndex + 1} / ${playerList.length}` : "";
+    byId("clip-player-prev").disabled = playerIndex === 0;
+    byId("clip-player-next").disabled = playerIndex === playerList.length - 1;
+    playerVideo.src = clip.video;
+    // Same setting as "Début à 2 s" in the library.
+    try {
+        if (localStorage.getItem("utilitySkipIntro") === "true") playerVideo.currentTime = 2;
+    } catch { }
+    playerVideo.play().catch(() => {});
+}
+
+function stepPlayer(offset) {
+    const target = playerIndex + offset;
+    if (target < 0 || target >= playerList.length) return;
+    playerIndex = target;
+    showPlayerClip();
+}
+
+byId("clip-player-prev").addEventListener("click", () => stepPlayer(-1));
+byId("clip-player-next").addEventListener("click", () => stepPlayer(1));
+byId("clip-player-close").addEventListener("click", () => player.close());
+// A click on the dark area around the sheet closes it.
+player.addEventListener("click", (event) => { if (event.target === player) player.close(); });
+player.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        event.preventDefault();
+        stepPlayer(event.key === "ArrowLeft" ? -1 : 1);
+    }
+});
+player.addEventListener("close", () => {
+    playerVideo.pause();
+    playerVideo.removeAttribute("src");
+    playerVideo.load();
+});
 
 function move(index, offset) {
     const target = index + offset;
@@ -306,11 +375,13 @@ function publishButton(item, platform, card) {
         const field = card.querySelector(".comp-card-description");
         const copied = item.description ? await copyCompilationText(item.description, field) : false;
         window.open(UPLOAD_PAGES[platform], "_blank", "noopener");
+        const file = item.versions?.[platform] ?? item.file;
         try {
-            await request("/api/open-compilations", { file: item.file });
+            await request("/api/open-compilations", { file });
         } catch { }
         cardStatus(card, `${copied ? "Texte copié · colle-le" : "Aucun texte à copier"} dans ${PLATFORM_LABELS[platform]}, `
-            + "glisse la vidéo depuis l’Explorateur, puis ajoute ici le lien une fois publié.");
+            + `glisse ${item.versions?.[platform] ? `la version ${PLATFORM_LABELS[platform]}` : "la vidéo"} depuis l’Explorateur, `
+            + "puis ajoute ici le lien une fois publié.");
     });
     return button;
 }
@@ -342,6 +413,7 @@ function renderCard(card, item) {
     const count = item.clipCount ? `${item.clipCount} ${item.clipCount === 1 ? "clip" : "clips"}` : "";
     card.querySelector(".comp-meta").textContent = [formatDate(item.createdAt), count, formatSize(item.size)]
         .filter(Boolean).join(" · ");
+    renderVersions(card, item);
     card.querySelector(".comp-links").replaceChildren(...Object.keys(PLATFORM_LABELS).map((platform) => linkRow(item, platform, card)));
     const field = card.querySelector(".comp-card-description");
     if (document.activeElement !== field) field.value = item.description;
@@ -350,13 +422,76 @@ function renderCard(card, item) {
     renderYoutubeButton(card, item);
 }
 
+// The video shown in the card: the poster until a video is played, then a player that switches between versions.
+function playInCard(card, item, file) {
+    let video = card.querySelector("video");
+    if (!video) {
+        video = document.createElement("video");
+        video.controls = true;
+        video.playsInline = true;
+        card.querySelector(".comp-poster").replaceWith(video);
+    }
+    video.src = mediaUrl(file, ".mp4");
+    video.setAttribute("aria-label", `${cardTitle(item)} · ${file}`);
+    video.play().catch(() => {});
+    card.dataset.playing = file;
+    renderVersions(card, item);
+    video.focus();
+}
+
+function renderVersions(card, item) {
+    const list = card.querySelector(".comp-versions");
+    const versions = item.versions ?? {};
+    const rows = VERSION_ORDER.filter((platform) => versions[platform]).map((platform) => {
+        const row = document.createElement("li");
+        row.className = "comp-version";
+        row.classList.toggle("is-playing", card.dataset.playing === versions[platform]);
+        const name = document.createElement("span");
+        name.className = "comp-version-name";
+        name.textContent = PLATFORM_LABELS[platform];
+        const play = document.createElement("button");
+        play.type = "button";
+        play.className = "zone-button comp-small";
+        play.textContent = "▶ Lire";
+        play.setAttribute("aria-label", `Lire la version ${PLATFORM_LABELS[platform]}`);
+        play.addEventListener("click", () => playInCard(card, item, versions[platform]));
+        const show = document.createElement("button");
+        show.type = "button";
+        show.className = "zone-button comp-small";
+        show.textContent = "Afficher";
+        show.setAttribute("aria-label", `Afficher la version ${PLATFORM_LABELS[platform]} dans l’Explorateur`);
+        show.addEventListener("click", async () => {
+            try {
+                await request("/api/open-compilations", { file: versions[platform] });
+            } catch (error) {
+                cardStatus(card, error.message, true);
+            }
+        });
+        row.append(name, play, show);
+        return row;
+    });
+    if (!rows.length) {
+        const missing = document.createElement("li");
+        missing.className = "comp-versions-missing";
+        missing.textContent = "Pas encore de version par plateforme.";
+        rows.push(missing);
+    }
+    list.replaceChildren(...rows);
+    const make = card.querySelector(".comp-card-versions");
+    const complete = VERSION_ORDER.every((platform) => versions[platform]);
+    make.hidden = complete;
+    make.textContent = Object.keys(versions).length ? "Créer les versions manquantes" : "Créer les 3 versions";
+    make.disabled = byId("comp-start").dataset.busy === "true";
+}
+
 function renderYoutubeButton(card, item) {
     const button = card.querySelector(".comp-card-youtube");
     const upload = youtube?.upload;
     const mine = upload?.file === item.file;
     button.hidden = !youtube?.connected || Boolean(item.links.youtube && !(mine && upload.running));
     button.disabled = Boolean(youtube?.busy);
-    button.textContent = mine && upload.running ? "Envoi en cours…" : "Envoyer sur YouTube (privé)";
+    button.textContent = mine && upload.running ? "Envoi en cours…"
+        : item.versions?.youtube ? "Envoyer la version YouTube (privé)" : "Envoyer sur YouTube (privé)";
     if (mine && upload.running) cardStatus(card, upload.phase || "Envoi vers YouTube…");
     else if (mine && upload.error) cardStatus(card, upload.error, true);
 }
@@ -364,16 +499,7 @@ function renderYoutubeButton(card, item) {
 function createCard(item) {
     const card = byId("comp-card-template").content.firstElementChild.cloneNode(true);
     const poster = card.querySelector(".comp-poster");
-    poster.addEventListener("click", () => {
-        const video = document.createElement("video");
-        video.src = mediaUrl(item.file, ".mp4");
-        video.controls = true;
-        video.autoplay = true;
-        video.playsInline = true;
-        video.setAttribute("aria-label", cardTitle(item));
-        poster.replaceWith(video);
-        video.focus();
-    });
+    poster.addEventListener("click", () => playInCard(card, item, item.file));
     poster.querySelector("img").addEventListener("error", (event) => { event.target.hidden = true; });
     const field = card.querySelector(".comp-card-description");
     const save = card.querySelector(".comp-card-save");
@@ -403,6 +529,20 @@ function createCard(item) {
         }
     });
     card.querySelector(".comp-card-delete").addEventListener("click", () => confirmDelete(item, card));
+    card.querySelector(".comp-card-versions").addEventListener("click", async (event) => {
+        event.target.disabled = true;
+        cardStatus(card, "Démarrage des versions TikTok, Instagram et YouTube…");
+        try {
+            await request("/api/compilations/versions", { file: item.file });
+        } catch (error) {
+            event.target.disabled = false;
+            cardStatus(card, error.message, true);
+            return;
+        }
+        cardStatus(card, "Rendu en cours : l’avancement s’affiche sous « Générer » en haut de la page.");
+        wasRunning = true;
+        refreshJob();
+    });
     card.querySelector(".comp-card-youtube").addEventListener("click", async (event) => {
         event.target.disabled = true;
         cardStatus(card, "Démarrage de l’envoi…");
@@ -422,8 +562,9 @@ function createCard(item) {
 
 function confirmDelete(item, card) {
     const dialog = byId("comp-dialog");
-    byId("comp-dialog-text").textContent = `${cardTitle(item)} · ${formatSize(item.size)}. La vidéo, sa description `
-        + "et ses liens sont supprimés du PC. Les vidéos déjà publiées restent en ligne.";
+    const count = (item.default ? 1 : 0) + Object.keys(item.versions ?? {}).length;
+    byId("comp-dialog-text").textContent = `${cardTitle(item)}. ${count > 1 ? `Ses ${count} vidéos (originale et versions par plateforme)` : "La vidéo"}, `
+        + "sa description et ses liens sont supprimés du PC. Les vidéos déjà publiées restent en ligne.";
     dialog.returnValue = "";
     dialog.addEventListener("close", async () => {
         if (dialog.returnValue !== "confirm") return;

@@ -77,7 +77,8 @@ def controls_keys(clip):
     for flag, label in (("walk", "WALK"), ("crouch", "CROUCH"), ("jump", "JUMP")):
         if controls.get(flag):
             keys.append((label, (flag,)))
-    if mouse := MOUSE_KEYS.get(controls.get("mouse")):
+    mode = controls.get("mouse")
+    if mouse := MOUSE_KEYS.get(mode):
         keys.append(mouse)
     held = lineup.get("held")
     result = []
@@ -87,7 +88,8 @@ def controls_keys(clip):
             spans = held.get(buttons[0]) or []
             for button in buttons[1:]:
                 spans = overlap(spans, held.get(button) or [])
-        result.append({"label": label, "held": spans})
+        # The click is drawn as a mouse with the held button lit, the other keys as labelled boxes.
+        result.append({"label": label, "held": spans, **({"mouse": mode} if mouse and label == mouse[0] else {})})
     return result
 
 
@@ -129,12 +131,26 @@ def title_card(item, index, total, duration):
     return card
 
 
-def render_segment(ffmpeg, ffprobe, item, index, total, work):
+def render_segment(ffmpeg, ffprobe, item, index, total, work, layout=None):
+    """One clip with its titles. A platform layout moves the titles and the game frame, and brings its fonts,
+    copied into the work folder as fonts/."""
     clip_file = Path(item["file"]).resolve()
     duration, audio = probe(ffprobe, clip_file)
     # Named relative to the work folder: a drive colon would need escaping inside the filter graph.
     script = f"titles-{index:02d}.ass"
-    (work / script).write_text(titles(title_card(item, index, total, duration), FPS), encoding="utf-8")
+    (work / script).write_text(titles(title_card(item, index, total, duration), FPS, layout), encoding="utf-8")
+    frame_top, front = FRAME_TOP, (f"scale={WIDTH}:{FRAME_HEIGHT}:force_original_aspect_ratio=increase:flags=lanczos,"
+                                   f"crop={WIDTH}:{FRAME_HEIGHT},setsar=1")
+    fonts = ""
+    if layout is not None and getattr(layout, "fonts_dir", None):
+        from platform_layouts import frame_filter
+        frame_top, front = layout.frame_top, frame_filter(layout)
+        folder = work / "fonts"
+        if not folder.is_dir():
+            folder.mkdir()
+            for file in Path(layout.fonts_dir).glob("*.[ot]tf"):
+                shutil.copyfile(file, folder / file.name)
+        fonts = ":fontsdir=fonts"
     inputs = ["-i", clip_file]
     if not audio:
         inputs += ["-f", "lavfi", "-t", f"{duration:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
@@ -145,9 +161,8 @@ def render_segment(ffmpeg, ffprobe, item, index, total, work):
         f"[bg]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,gblur=sigma=12,"
         f"eq=brightness=-0.22:saturation=0.75,scale={WIDTH}:{HEIGHT}[back]",
         # Fill the frame's height and crop the sides of the game.
-        f"[fg]scale={WIDTH}:{FRAME_HEIGHT}:force_original_aspect_ratio=increase:flags=lanczos,"
-        f"crop={WIDTH}:{FRAME_HEIGHT},setsar=1[front]",
-        f"[back][front]overlay=0:{FRAME_TOP},ass={script},fade=t=in:st=0:d={FADE_SECONDS},"
+        f"[fg]{front}[front]",
+        f"[back][front]overlay=0:{frame_top},ass={script}{fonts},fade=t=in:st=0:d={FADE_SECONDS},"
         f"fade=t=out:st={fade_out:.3f}:d={FADE_SECONDS},format=yuv420p[v]",
         f"[{'0' if audio else '1'}:a]aresample=48000,aformat=channel_layouts=stereo,"
         f"afade=t=in:st=0:d={FADE_SECONDS},afade=t=out:st={fade_out:.3f}:d={FADE_SECONDS}[a]",
@@ -162,9 +177,32 @@ def render_segment(ffmpeg, ffprobe, item, index, total, work):
     return segment
 
 
+# The platform versions of a compilation, in its folder: "<compilation> TikTok.mp4" and so on.
+VERSION_LABELS = {"tiktok": "TikTok", "instagram": "Instagram", "youtube": "YouTube"}
+
+
+def compilation_base(video):
+    """The compilation a video belongs to, as the path of its default video (which may not exist): its history
+    entry and post text are named after it."""
+    video = Path(video)
+    for label in VERSION_LABELS.values():
+        if video.stem == f"{video.parent.name} {label}":
+            return video.with_name(f"{video.parent.name}.mp4")
+    return video
+
+
+def version_path(base, platform):
+    return base.with_name(f"{base.stem} {VERSION_LABELS[platform]}.mp4")
+
+
+def compilation_versions(base):
+    """{platform: path} of the versions that exist next to a compilation."""
+    return {platform: path for platform in VERSION_LABELS if (path := version_path(base, platform)).is_file()}
+
+
 def write_meta(video, meta):
-    """The compilation's history entry, next to the video: clips, post text, platform links."""
-    target = video.with_suffix(".json")
+    """The compilation's history entry, in its folder: clips, post text, platform links."""
+    target = compilation_base(video).with_suffix(".json")
     temporary = target.with_name(f".{target.name}.tmp")
     temporary.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     temporary.replace(target)
@@ -189,20 +227,55 @@ def compilation_target(folder, name):
     return folder / candidate / f"{candidate}.mp4"
 
 
-def generate_compilation(output, items, report, description=""):
-    if not 1 <= len(items) <= MAX_CLIPS:
-        raise ValueError(f"Choisis entre 1 et {MAX_CLIPS} clips.")
+def compilation_items(output, meta):
+    """The clips of a compilation from its history entry, with their 1080p captures when they exist."""
+    from clip_library import find_library_clip
+    from compilation_capture import read_hq
+
+    items = []
+    for entry in meta.get("clips") or []:
+        clip_file, map_name, clip = find_library_clip(output, entry.get("exportId"), entry.get("file"))
+        item = {"file": clip_file, "clip": clip, "map": map_name, "title": entry.get("title") or "Lineup",
+                "reference": {"exportId": entry.get("exportId"), "file": entry.get("file")}}
+        if hq := read_hq(output, entry["exportId"], entry["file"]):
+            item["file"] = hq["file"]
+            item["clip"] = {key: value for key, value in clip.items() if key not in ("pov", "povs")}
+            item["clip"]["povs"] = hq["povs"]
+        items.append(item)
+    if not items:
+        raise ValueError("Cette compilation ne liste aucun clip.")
+    return items
+
+
+def render_platform_versions(output, video, report, platforms=None):
+    """One video per platform next to a compilation's video, named after it with the platform:
+    "<compilation> TikTok.mp4". Returns the new files."""
+    from platform_layouts import platform_layouts
+
     ffmpeg, ffprobe = ffmpeg_tools()
-    folder = output / COMPILATION_FOLDER
-    folder.mkdir(exist_ok=True)
+    base = compilation_base(video)
+    meta = json.loads(base.with_suffix(".json").read_text(encoding="utf-8"))
+    items = compilation_items(output, meta)
+    made = []
+    for layout in platform_layouts(ffmpeg, platforms):
+        target = version_path(base, layout.name)
+        assemble(output, ffmpeg, ffprobe, items, report, target, layout)
+        made.append(target)
+        report(layout.label, f"{target.name} prête.")
+    return made
+
+
+def assemble(output, ffmpeg, ffprobe, items, report, target, layout=None):
+    """Renders every clip with its titles, joins them and moves the video to target."""
+    label = layout.label if layout else "Compilation"
     with tempfile.TemporaryDirectory(prefix=".compilation-", dir=output) as directory:
         work = Path(directory)
         segments = []
         for index, item in enumerate(items, 1):
             job_checkpoint()
-            report("Compilation", f"Clip {index}/{len(items)} · {item['clip'].get('player', '')} · {item['title']}")
-            segments.append(render_segment(ffmpeg, ffprobe, item, index, len(items), work))
-        report("Compilation", "Assemblage des clips…")
+            report(label, f"Clip {index}/{len(items)} · {item['clip'].get('player', '')} · {item['title']}")
+            segments.append(render_segment(ffmpeg, ffprobe, item, index, len(items), work, layout))
+        report(label, "Assemblage des clips…")
         playlist = work / "segments.txt"
         playlist.write_text("".join(f"file '{segment.name}'\n" for segment in segments), encoding="utf-8")
         result = work / "compilation.mp4"
@@ -210,12 +283,36 @@ def generate_compilation(output, items, report, description=""):
              "-i", playlist.name, "-c", "copy", "-movflags", "+faststart", result.name],
             capture_output=True, encoding="utf-8", cwd=work)
         if not result.is_file() or not result.stat().st_size:
-            raise ValueError("FFmpeg n’a pas assemblé la compilation.")
-        target = compilation_target(folder, compilation_name(items))
+            raise ValueError(f"FFmpeg n’a pas assemblé la vidéo {label}.")
         shutil.move(result, target)
+    return target
+
+
+def generate_compilation(output, items, report, description="", platforms=tuple(VERSION_LABELS)):
+    """A new compilation in its own folder: one video per platform layout, or the default video when platforms is
+    empty. Returns the first video made."""
+    if not 1 <= len(items) <= MAX_CLIPS:
+        raise ValueError(f"Choisis entre 1 et {MAX_CLIPS} clips.")
+    ffmpeg, ffprobe = ffmpeg_tools()
+    folder = output / COMPILATION_FOLDER
+    folder.mkdir(exist_ok=True)
+    base = compilation_target(folder, compilation_name(items))
+    try:
+        if platforms:
+            from platform_layouts import platform_layouts
+            videos = [assemble(output, ffmpeg, ffprobe, items, report, version_path(base, layout.name), layout)
+                      for layout in platform_layouts(ffmpeg, platforms)]
+        else:
+            videos = [assemble(output, ffmpeg, ffprobe, items, report, base)]
+    except BaseException:
+        # A stopped or failed compilation leaves no half-filled folder behind.
+        if not any(base.parent.iterdir()):
+            base.parent.rmdir()
+        raise
+    target = videos[0]
     if description:
         # Same name as the video, ready to paste on TikTok, Instagram or YouTube.
-        target.with_suffix(".txt").write_text(description.strip() + "\n", encoding="utf-8")
+        base.with_suffix(".txt").write_text(description.strip() + "\n", encoding="utf-8")
     try:
         duration = round(probe(ffprobe, target)[0], 2)
     except (ValueError, OSError, subprocess.SubprocessError, json.JSONDecodeError):

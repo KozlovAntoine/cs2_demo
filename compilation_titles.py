@@ -103,10 +103,11 @@ def rounded_rect(w, h, r):
             f"l {r} {h} b {k} {h} 0 {h - k} 0 {h - r} l 0 {r} b 0 {k} {k} 0 {r} 0")
 
 
-def node(x, y, body, *, size=40, color=WHITE, opacity=1.0, an=5, spacing=0.0, clip=None, extra=""):
+def node(x, y, body, *, size=40, color=WHITE, opacity=1.0, an=5, spacing=0.0, clip=None, extra="", font=FONT):
     if body is None or opacity <= 0.004:
         return None
-    tags = (f"\\an{an}\\pos({x:.1f},{y:.1f})\\fn{FONT}\\fs{size}\\b700\\1c{ass_color(color)}"
+    size = round(size, 1) if isinstance(size, float) else size
+    tags = (f"\\an{an}\\pos({x:.1f},{y:.1f})\\fn{font}\\fs{size}\\b700\\1c{ass_color(color)}"
             f"\\alpha{ass_alpha(opacity)}")
     if spacing:
         tags += f"\\fsp{spacing:.1f}"
@@ -121,18 +122,26 @@ def box(x, y, w, h, r, *, fill, stroke=None, stroke_width=0, opacity=1.0, fill_o
     return node(x, y, rounded_rect(w, h, r), color=fill, opacity=opacity, clip=clip, extra=extra)
 
 
-def typed(text, t, start, opacity, rate=0.03, cursor=True):
-    """A typewriter line. Every glyph is always there, untyped ones transparent, so the layout never moves."""
+def typed(text, t, start, opacity, rate=0.03, cursor=True, align=5):
+    """A typewriter line. Every glyph is always there, untyped ones transparent, so the layout never moves.
+
+    A centred line (align 5) keeps a hidden slot on each side so that the cursor never shifts it. A line aligned
+    left (4) starts on its first letter; a line aligned right (6) ends on its last one and has no cursor.
+    """
     if t < start:
         return None
     text = plain(text)
     shown = "{\\alpha" + ass_alpha(opacity) + "}"
+    if align == 6:
+        count = min(len(text), int((t - start) / rate))
+        return shown + text[:count] + (HIDDEN + text[count:] if count < len(text) else "")
     count = min(len(text), int((t - start) / rate))
     done = start + len(text) * rate
     blink = cursor and (count < len(text) or (t < done + 0.75 and int((t - done) / 0.2) % 2 == 0))
     # Slots: a hidden lead glyph, the typed text, the cursor, the untyped rest and a trailing slot for the cursor.
     after = text[count + 1:] + "█" if count < len(text) else ""
-    return HIDDEN + "█" + shown + text[:count] + (shown if blink else HIDDEN) + "█" + HIDDEN + after
+    lead = "" if align == 4 else HIDDEN + "█"
+    return lead + shown + text[:count] + (shown if blink else HIDDEN) + "█" + HIDDEN + after
 
 
 def decoded(text, t, start, opacity, scrambled_color, step=0.045, settle=0.28):
@@ -189,9 +198,61 @@ class Script:
                 + "\n".join(self.lines) + "\n")
 
 
+# The mouse that replaces the click labels: the "Blocs" design, three solid pieces split by a gap.
+# Each button is exactly the part of the round top above the split, so it fills its whole zone when held.
+MOUSE_HEIGHT = 84
+MOUSE_WIDTH = round(MOUSE_HEIGHT * 0.7)
+MOUSE_SPLIT, MOUSE_GAP, MOUSE_TINT = 0.42, 5, 0.26
+CLICK_COLOR = "#ff9330"
+# Pressing squeezes the mouse a little towards the hand; the click sends a ring out of the button.
+MOUSE_SQUEEZE, RIPPLE_SECONDS = 0.04, 0.4
+BEZIER = 0.5523
+
+
+def capsule(x, y, w, h, top, bottom):
+    """A box with a round top of radius top and bottom corners of radius bottom, as drawing points."""
+    k = BEZIER
+    return [("m", x, y + top), ("b", x, y + top - top * k, x + top - top * k, y, x + top, y), ("l", x + w - top, y),
+            ("b", x + w - top + top * k, y, x + w, y + top - top * k, x + w, y + top), ("l", x + w, y + h - bottom),
+            ("b", x + w, y + h - bottom + bottom * k, x + w - bottom + bottom * k, y + h, x + w - bottom, y + h),
+            ("l", x + bottom, y + h),
+            ("b", x + bottom - bottom * k, y + h, x, y + h - bottom + bottom * k, x, y + h - bottom),
+            ("l", x, y + top)]
+
+
+def mouse_parts(w=MOUSE_WIDTH, h=MOUSE_HEIGHT):
+    """The mouse's pieces as drawing points, origin at its top-left: palm, left and right buttons, wheel."""
+    split, gap, k, top = h * MOUSE_SPLIT, MOUSE_GAP, BEZIER, w / 2
+    bottom, right = split - gap / 2, (w - gap) / 2
+    left = [("m", 0, bottom), ("l", 0, top), ("b", 0, top - top * k, top - top * k, 0, top, 0), ("l", right, 0),
+            ("l", right, bottom)]
+    mirrored = [(command, *[w - value if index % 2 == 0 else value for index, value in enumerate(values)])
+                for command, *values in left]
+    return {"palm": capsule(0, split + gap / 2, w, h - split - gap / 2, 0, w * 0.42), "left": left,
+            "right": mirrored, "wheel": capsule(w / 2 - 3, h * 0.1, 6, h * 0.2, 3, 3)}
+
+
+def drawing(points, x, y, scale=1.0, origin=(0.0, 0.0)):
+    """Drawing commands in screen pixels: the points scaled around origin, then moved to (x, y)."""
+    ox, oy = origin
+    return " ".join(f"{command} " + " ".join(
+        f"{x + ox + (value - ox) * scale:.1f}" if index % 2 == 0 else f"{y + oy + (value - oy) * scale:.1f}"
+        for index, value in enumerate(values)) for command, *values in points)
+
+
+def shape(body, *, fill, opacity=1.0, clip=None, stroke=None, stroke_width=0, fill_opacity=1.0):
+    """A drawing in screen pixels: positioned at the origin, so that every piece lines up whatever its size."""
+    extra = (f"\\p1\\bord{stroke_width}\\shad0\\3c{ass_color(stroke or fill)}"
+             f"\\1a{ass_alpha(opacity * fill_opacity)}\\3a{ass_alpha(opacity)}")
+    return node(0, 0, body, color=fill, opacity=opacity, an=7, clip=clip, extra=extra)
+
+
 def key_layout(keys, size=36, padding=26, height=72, gap=18):
-    """Centred key boxes, wrapped on two rows when they are too wide: (key, x, y, width, height)."""
-    widths = [round(len(key) * size * ADVANCE) + 2 * padding for key in keys]
+    """Centred key boxes, wrapped on two rows when they are too wide: (key, x, y, width, height).
+
+    A key given as None is the mouse, as wide as its drawing.
+    """
+    widths = [MOUSE_WIDTH if key is None else round(len(key) * size * ADVANCE) + 2 * padding for key in keys]
     rows, row, row_width = [], [], 0
     for key, width in zip(keys, widths):
         if row and row_width + gap + width > WIDTH - 120:
@@ -211,19 +272,119 @@ def key_layout(keys, size=36, padding=26, height=72, gap=18):
     return placed
 
 
-def titles(card, fps):
+def add_mouse(script, mode, x, y, start, lit, color, shown, spans, scale=1.0):
+    """The mouse centred on (x, y): its held button lights up in orange, and each press sends out a ring.
+
+    mode is "left", "right" or "middle" (both buttons); lit gives how lit the held buttons are over time;
+    scale sizes it with the key row it belongs to.
+    """
+    mouse_w, mouse_h = MOUSE_WIDTH * scale, MOUSE_HEIGHT * scale
+    parts = mouse_parts(mouse_w, mouse_h)
+    left, top = x - mouse_w / 2, y - mouse_h / 2
+    origin = (mouse_w / 2, mouse_h)
+    sides = ("left", "right") if mode == "middle" else (mode,)
+    base = mix(DARK, color, MOUSE_TINT)
+    presses = sorted(begin for begin, _ in spans)
+
+    def wipe(t):
+        """The mouse comes in like the keys, uncovered from the left."""
+        p = out_cubic(prog(t, start, 0.25))
+        return (left - 4, 0, left - 4 + (mouse_w + 8) * p, HEIGHT) if p > 0 else None
+
+    def squeeze(t):
+        return 1 - MOUSE_SQUEEZE * lit(t)
+
+    def piece(name, fill_at):
+        def draw(t):
+            clip = wipe(t)
+            if clip is None:
+                return None
+            return shape(drawing(parts[name], left, top, squeeze(t), origin), fill=fill_at(t), opacity=shown(t),
+                         clip=clip)
+        return draw
+
+    script.add(3, piece("palm", lambda t: base))
+    for side in ("left", "right"):
+        held = side in sides
+        script.add(3, piece(side, lambda t, held=held: mix(base, CLICK_COLOR, lit(t)) if held else base))
+    script.add(4, piece("wheel", lambda t: color))
+
+    def ripple(side):
+        cx = left + mouse_w * (0.27 if side == "left" else 0.73)
+        cy = top + mouse_h * 0.22
+
+        def draw(t):
+            since = min((t - (begin - 0.04) for begin in presses if begin - 0.04 <= t), default=None)
+            if since is None or since > RIPPLE_SECONDS or wipe(t) is None:
+                return None
+            p = out_cubic(since / RIPPLE_SECONDS)
+            radius = mouse_w * (0.25 + 0.6 * p)
+            ring = capsule(cx - radius, cy - radius, 2 * radius, 2 * radius, radius, radius)
+            return shape(drawing(ring, 0, 0), fill=CLICK_COLOR, stroke=CLICK_COLOR,
+                         stroke_width=round(3 * (1 - p) + 0.5, 1), opacity=0.8 * (1 - p) * shown(t), fill_opacity=0.0)
+        return draw
+
+    for side in sides:
+        script.add(5, ripple(side))
+
+
+class Layout:
+    """Where the titles go, in libass's own sizes and positions. This default is the layout compilations have always
+    had: centred lines in Consolas, the game from FRAME_TOP to FRAME_BOTTOM. Platform layouts override it."""
+    name = "default"
+    frame_top, frame_bottom, frame_crop = FRAME_TOP, FRAME_BOTTOM, 0
+    bar = (CENTER, BAR_Y)
+    chevron = True
+    # Whether typed lines align on their edge (platform layouts) or keep the centred slots of the default layout.
+    exact_edges = False
+    # (x, y, alignment, size, letter spacing), the line centred on y.
+    TEXTS = {"band": (CENTER, BAND_Y, 5, 38, 2), "callout": (CENTER, HEAD_Y, 5, 104, 0),
+             "counter": (COUNTER_X, COUNTER_Y, 6, 36, 0), "name": (CENTER, NAME_Y, 5, 72, 0),
+             "team": (CENTER, TEAM_Y, 5, 32, 2), "howto": (CENTER, HOWTO_Y, 5, 28, 4),
+             "effect": (CENTER, EFFECT_Y, 5, 32, 2)}
+    LIMITS = {"callout": WIDTH - 120, "name": WIDTH - 160}
+
+    def text(self, role, text, row=None):
+        """{x, y, an, size, font, spacing} for one text title, or None when the layout hides it."""
+        x, y, an, size, spacing = self.TEXTS[role]
+        if role in self.LIMITS:
+            size = fit(text, size, self.LIMITS[role])
+        return {"x": x, "y": y, "an": an, "size": size, "font": FONT, "spacing": spacing}
+
+    def width(self, place, text):
+        return len(plain(text)) * place["size"] * ADVANCE + place["spacing"] * max(0, len(text) - 1)
+
+    def closing(self, place, text):
+        """Centre and half-width of the window that closes on a thrower line before the camera switch."""
+        return CENTER, 280
+
+    def badge(self, label):
+        size = fit(label, 42, WIDTH - 220)
+        width = min(WIDTH - 120, round(len(label) * size * ADVANCE) + 80)
+        return {"x": CENTER, "y": BADGE_Y, "w": width, "h": 84, "size": size, "font": FONT, "text_y": BADGE_Y}
+
+    def keys(self, labels):
+        """Each key's box, centred: {label (None for the mouse), x, y, w, h, scale, size, font, label_y}."""
+        return [{"label": label, "x": x, "y": y, "w": w, "h": h, "scale": 1.0, "size": 36, "font": FONT, "label_y": y}
+                for label, x, y, w, h in key_layout(labels)]
+
+
+def titles(card, fps, layout=None):
     """The ASS script of one clip's titles.
 
     card: duration, color, band, title, counter, player, team, team_color, keys (each with its label and the [from, to]
     spans in seconds where it is held, or None when they were not recorded), and the moments in seconds of the
     throw (launch), the detonation (pop) and the camera switches (povs, each with its label, effect and the moment the
-    next one takes over), each possibly None. pov is the first switch.
+    next one takes over), each possibly None. pov is the first switch. layout places the titles (the default one
+    when None).
     """
+    layout = layout or Layout()
     script = Script(card["duration"], fps)
     color, keys, pov = card["color"], card["keys"], card.get("pov")
     launch, pop = card.get("launch"), card.get("pop")
     pov_at = pov["at"] if pov else None
     leave = card["duration"] - 0.45
+    frame_top, frame_bottom = layout.frame_top, layout.frame_bottom
 
     def shown(t):
         """Full until the end, then a short flicker that switches the titles off."""
@@ -231,13 +392,21 @@ def titles(card, fps):
             return 1.0
         return (1.0 if int((t - leave) / 0.05) % 2 == 0 else 0.25) if t < leave + 0.3 else 0.0
 
-    def closing(t):
+    def closing(t, full):
         """Half-width of the clip that closes on the thrower lines just before the camera switches, or None."""
         if pov_at is None or t < pov_at - 0.2:
             return None
-        return 280 * (1 - out_cubic(prog(t, pov_at - 0.2, 0.14)))
+        return full * (1 - out_cubic(prog(t, pov_at - 0.2, 0.14)))
 
-    for y, height in ((0, FRAME_TOP), (FRAME_BOTTOM, HEIGHT - FRAME_BOTTOM)):
+    def text_node(place, body, **style):
+        return node(place["x"], place["y"], body, size=place["size"], an=place["an"], spacing=place["spacing"],
+                    font=place["font"], **style)
+
+    def edge(place):
+        """The alignment typed lines follow: their own edge on a platform layout, centred slots otherwise."""
+        return place["an"] if layout.exact_edges else 5
+
+    for y, height in ((0, frame_top), (frame_bottom, HEIGHT - frame_bottom)):
         # A dark veil keeps the text readable when a flash whitens the blurred background.
         veil = (f"{{\\an7\\pos(0,{y})\\p1\\bord0\\shad0\\1c{ass_color(VEIL)}\\alpha{ass_alpha(0.55)}}}"
                 f"m 0 0 l {WIDTH} 0 {WIDTH} {height} 0 {height}")
@@ -253,7 +422,7 @@ def titles(card, fps):
         points = [(arm - x if right else x, arm - y if bottom else y) for x, y in points]
         path = f"m {points[0][0]} {points[0][1]} l " + " ".join(f"{x} {y}" for x, y in points[1:])
         x = WIDTH - inset - arm if right else inset
-        y = FRAME_BOTTOM - inset - arm if bottom else FRAME_TOP + inset
+        y = frame_bottom - inset - arm if bottom else frame_top + inset
         return (f"{{\\an7\\pos({x},{y})\\p1\\bord0\\shad0\\1c{ass_color(color)}"
                 f"\\alpha{ass_alpha(0.9 * p * shown(t))}}}{path}")
 
@@ -261,39 +430,43 @@ def titles(card, fps):
         for bottom in (False, True):
             script.add(1, lambda t, right=right, bottom=bottom: corner(t, right, bottom))
 
-    def bar(t):
-        p = out_cubic(prog(t, 0.1, 0.35))
-        flash = pulse(t, pop, 0.02, 0.1, 0.4)
-        return box(CENTER, BAR_Y, 200, 6, 1, fill=mix(color, WHITE, flash), fill_opacity=1, opacity=shown(t),
-                   clip=(CENTER - 102, 0, CENTER - 102 + 204 * p, HEIGHT)) if p > 0 else None
+    if layout.bar:
+        bar_x, bar_y = layout.bar
+
+        def bar(t):
+            p = out_cubic(prog(t, 0.1, 0.35))
+            flash = pulse(t, pop, 0.02, 0.1, 0.4)
+            return box(bar_x, bar_y, 200, 6, 1, fill=mix(color, WHITE, flash), fill_opacity=1, opacity=shown(t),
+                       clip=(bar_x - 102, 0, bar_x - 102 + 204 * p, HEIGHT)) if p > 0 else None
+        script.add(1, bar)
 
     title = card["title"]
-    script.add(1, bar)
-    script.add(2, lambda t: node(CENTER, BAND_Y, typed(f"> {card['band']}", t, 0.15, shown(t)), size=38,
-                                 color=color, spacing=2))
-    script.add(2, lambda t: node(CENTER, HEAD_Y, decoded(title, t, 0.35, shown(t), color),
-                                 size=fit(title, 104, WIDTH - 120)))
-    if card.get("counter"):
-        script.add(2, lambda t: node(COUNTER_X, COUNTER_Y, typed(card["counter"], t, 0.4, 0.8 * shown(t), 0.05, False),
-                                     size=36, an=6))
+    band = f"> {card['band']}" if layout.chevron else card["band"]
+    if place := layout.text("band", band):
+        script.add(2, lambda t: text_node(place, typed(band, t, 0.15, shown(t), align=edge(place)), color=color))
+    if callout := layout.text("callout", title):
+        script.add(2, lambda t: text_node(callout, decoded(title, t, 0.35, shown(t), color)))
+    if card.get("counter") and (counter := layout.text("counter", card["counter"])):
+        script.add(2, lambda t: text_node(counter, typed(card["counter"], t, 0.4, 0.8 * shown(t), 0.05, False, edge(counter))))
 
-    def thrower_line(y, text, start, rate, size, line_color, cursor, spacing=0):
+    def thrower_line(role, text, start, rate, line_color, cursor):
+        place = layout.text(role, text)
+        if place is None:
+            return None
+        center, full = layout.closing(place, text)
+
         def draw(t):
-            half = closing(t)
+            half = closing(t, full)
             if half is not None and half <= 1:
                 return None
-            return node(CENTER, y, typed(text, t, start, shown(t), rate, cursor), size=size, color=line_color,
-                        spacing=spacing, clip=None if half is None else (CENTER - half, 0, CENTER + half, HEIGHT))
+            return text_node(place, typed(text, t, start, shown(t), rate, cursor, edge(place)), color=line_color,
+                             clip=None if half is None else (center - half, 0, center + half, HEIGHT))
         return draw
 
-    if card.get("player"):
-        player = card["player"]
-        script.add(2, thrower_line(NAME_Y, player, 0.5, 0.04, fit(player, 72, WIDTH - 160), WHITE, True))
-    if card.get("team"):
-        script.add(2, thrower_line(TEAM_Y, card["team"], 0.7, 0.03, 32, card["team_color"], False, 2))
-    if keys:
-        script.add(2, lambda t: node(CENTER, HOWTO_Y, typed("HOW TO THROW", t, 0.8, shown(t), 0.025, False), size=28,
-                                     color=GREY, spacing=4))
+    for role, text, start, rate, line_color, cursor in (("name", card.get("player"), 0.5, 0.04, WHITE, True),
+                                                       ("team", card.get("team"), 0.7, 0.03, card.get("team_color"), False)):
+        if text and (draw := thrower_line(role, text, start, rate, line_color, cursor)):
+            script.add(2, draw)
 
     def heat(spans):
         """How lit a key is over time: while the thrower holds it, or once at the release when it was not recorded."""
@@ -318,43 +491,51 @@ def titles(card, fps):
             return value
         return level
 
-    for order, (key, (label, x, y, w, h)) in enumerate(zip(keys, key_layout([key["label"] for key in keys]))):
-        start, lit = 1.05 + 0.12 * order, heat(key["held"])
+    row = layout.keys([None if key.get("mouse") else key["label"] for key in keys]) if keys else []
+    if keys and (howto := layout.text("howto", "HOW TO THROW", row)):
+        script.add(2, lambda t: text_node(howto, typed("HOW TO THROW", t, 0.8, shown(t), 0.025, False, edge(howto)), color=GREY))
 
-        def keycap(t, x=x, y=y, w=w, h=h, start=start, lit=lit):
+    for order, (key, place) in enumerate(zip(keys, row)):
+        start, lit = 1.05 + 0.12 * order, heat(key["held"])
+        x, y, w, h = place["x"], place["y"], place["w"], place["h"]
+        if key.get("mouse"):
+            add_mouse(script, key["mouse"], x, y, start, lit, color, shown, key["held"] or (
+                [[launch - 0.05, launch + 0.45]] if launch is not None else []), place["scale"])
+            continue
+
+        def keycap(t, x=x, y=y, w=w, h=h, start=start, lit=lit, radius=6 * place["scale"]):
             p = out_cubic(prog(t, start, 0.25))
-            return box(x, y, w, h, 6, fill=mix(DARK, color, lit(t)), stroke=color, stroke_width=3, opacity=shown(t),
+            return box(x, y, w, h, radius, fill=mix(DARK, color, lit(t)), stroke=color, stroke_width=3, opacity=shown(t),
                        clip=(x - w / 2 - 4, 0, x - w / 2 - 4 + (w + 8) * p, HEIGHT)) if p > 0 else None
 
-        def keylabel(t, label=label, x=x, y=y, start=start, lit=lit):
+        def keylabel(t, label=key["label"], place=place, start=start, lit=lit):
             # The label switches at once so that it stays readable while the box fades.
-            return node(x, y, typed(label, t, start + 0.15, shown(t), 0.03, False), size=36,
-                        color=DARK if lit(t) >= 0.5 else WHITE)
+            return node(place["x"], place["label_y"], typed(label, t, start + 0.15, shown(t), 0.03, False),
+                        size=place["size"], font=place["font"], color=DARK if lit(t) >= 0.5 else WHITE)
         script.add(3, keycap)
         script.add(4, keylabel)
 
     for current in card.get("povs") or ([pov] if pov else []):
         at, until, label = current["at"], current.get("until"), current["label"]
-        size = fit(label, 42, WIDTH - 220)
-        width = min(WIDTH - 120, round(len(label) * size * ADVANCE) + 80)
+        badge_place = layout.badge(label)
 
         def present(t, until=until):
             """The badge of one enemy, until the camera moves to the next."""
             return shown(t) if until is None or t < until else 0.0
 
-        def badge(t, at=at, width=width, present=present):
-            half = (width / 2 + 4) * out_expo(prog(t, at, 0.22))
-            return box(CENTER, BADGE_Y, width, 84, 8, fill=RED, opacity=present(t),
-                       clip=(CENTER - half, 0, CENTER + half, HEIGHT)) if half > 1 and present(t) > 0 else None
+        def badge(t, at=at, place=badge_place, present=present):
+            half = (place["w"] / 2 + 4) * out_expo(prog(t, at, 0.22))
+            return box(place["x"], place["y"], place["w"], place["h"], 8, fill=RED, opacity=present(t),
+                       clip=(place["x"] - half, 0, place["x"] + half, HEIGHT)) if half > 1 and present(t) > 0 else None
 
-        def name(t, at=at, label=label, size=size, present=present):
-            return node(CENTER, BADGE_Y, decoded(label, t, at + 0.08, present(t), "#ffd2cc", 0.02, 0.18), size=size) \
-                if present(t) > 0 else None
+        def name(t, at=at, label=label, place=badge_place, present=present):
+            return node(place["x"], place["text_y"], decoded(label, t, at + 0.08, present(t), "#ffd2cc", 0.02, 0.18),
+                        size=place["size"], font=place["font"]) if present(t) > 0 else None
         script.add(3, badge, at)
         script.add(4, name, at)
-        if current.get("effect"):
-            def effect(t, at=at, text=current["effect"], present=present):
-                return node(CENTER, EFFECT_Y, typed(text, t, at + 0.35, present(t), 0.03, False), size=32, color=EFFECT,
-                            spacing=2) if present(t) > 0 else None
+        if current.get("effect") and (effect_place := layout.text("effect", current["effect"])):
+            def effect(t, at=at, text=current["effect"], place=effect_place, present=present):
+                return text_node(place, typed(text, t, at + 0.35, present(t), 0.03, False, edge(place)), color=EFFECT) \
+                    if present(t) > 0 else None
             script.add(4, effect, at)
     return script.text()

@@ -7,7 +7,8 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from compilation_video import COMPILATION_FOLDER, DESCRIPTION_MAX, META_VERSION, ffmpeg_tools, probe, write_meta
+from compilation_video import (COMPILATION_FOLDER, DESCRIPTION_MAX, META_VERSION, VERSION_LABELS, compilation_base,
+                               compilation_versions, ffmpeg_tools, probe, write_meta)
 from utility_video import run
 
 
@@ -26,15 +27,19 @@ def compilation_video(output, name):
     if not isinstance(name, str) or not name.endswith(".mp4") or Path(name).name != name or name.startswith("."):
         raise ValueError("Compilation introuvable.")
     folder = compilation_folder(output).resolve()
-    for video in (folder / Path(name).stem / name, folder / name):
+    stem = Path(name).stem
+    # A platform version lives in the folder of its compilation: "<compilation> TikTok.mp4".
+    owners = [stem] + [stem[:-len(label) - 1] for label in VERSION_LABELS.values() if stem.endswith(f" {label}")]
+    for video in (*(folder / owner / name for owner in owners), folder / name):
         video = video.resolve()
-        if video.parent in (folder, folder / Path(name).stem) and video.is_file():
+        if (video.parent == folder or video.parent.parent == folder and video.parent.name in owners) and video.is_file():
             return video
     raise ValueError("Compilation introuvable.")
 
 
 def sidecars(video):
-    return video.with_suffix(".json"), video.with_suffix(".txt")
+    base = compilation_base(video)
+    return base.with_suffix(".json"), base.with_suffix(".txt")
 
 
 def move_into_folders(folder):
@@ -59,17 +64,20 @@ def move_into_folders(folder):
 
 
 def compilation_videos(folder):
+    """One video per compilation: its default video, or else its first platform version."""
     for directory in folder.iterdir():
         if directory.is_dir() and not directory.name.startswith("."):
             video = directory / f"{directory.name}.mp4"
             if video.is_file():
                 yield video
+            elif versions := compilation_versions(video):
+                yield next(iter(versions.values()))
     yield from folder.glob("*.mp4")
 
 
 def read_meta(video):
     try:
-        meta = json.loads(video.with_suffix(".json").read_text(encoding="utf-8"))
+        meta = json.loads(compilation_base(video).with_suffix(".json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     return meta if isinstance(meta, dict) else {}
@@ -77,7 +85,7 @@ def read_meta(video):
 
 def legacy_description(video):
     try:
-        return video.with_suffix(".txt").read_text(encoding="utf-8").strip()
+        return compilation_base(video).with_suffix(".txt").read_text(encoding="utf-8").strip()
     except OSError:
         return ""
 
@@ -92,8 +100,12 @@ def entry(video, meta):
     links = meta.get("links") if isinstance(meta.get("links"), dict) else {}
     created = meta.get("createdAt") or datetime.fromtimestamp(stat.st_mtime).astimezone().isoformat(timespec="seconds")
     description = meta.get("description")
+    base = compilation_base(video)
     return {
         "file": video.name, "size": stat.st_size, "createdAt": created, "duration": meta.get("duration"),
+        # The default video when it exists, and one video per platform once they are made.
+        "default": base.name if base.is_file() else None,
+        "versions": {platform: path.name for platform, path in compilation_versions(base).items()},
         "clipCount": count, "clips": clips,
         "description": description if isinstance(description, str) else legacy_description(video),
         "links": {platform: links[platform] for platform in PLATFORMS if isinstance(links.get(platform), str)},
@@ -168,7 +180,7 @@ def update_compilation(output, data):
     if isinstance(data.get("description"), str):
         description = data["description"].strip()[:DESCRIPTION_MAX]
         meta["description"] = description
-        text = video.with_suffix(".txt")
+        text = compilation_base(video).with_suffix(".txt")
         if description:
             text.write_text(description + "\n", encoding="utf-8")
         else:
@@ -198,14 +210,18 @@ def post_text(output, name):
 
 
 def delete_compilation(output, name):
+    """The compilation's videos (default and platform versions), its history entry, post text and posters."""
     video = compilation_video(output, name)
-    try:
-        video.unlink()
-    except PermissionError as error:
-        raise ValueError("La vidéo est ouverte dans un autre programme. Ferme-la puis réessaie.") from error
-    for file in (*sidecars(video), compilation_folder(output) / THUMBNAIL_FOLDER / f"{video.stem}.jpg"):
+    base = compilation_base(video)
+    videos = [path for path in (base, *compilation_versions(base).values()) if path.is_file()]
+    for path in videos:
+        try:
+            path.unlink()
+        except PermissionError as error:
+            raise ValueError(f"{path.name} est ouverte dans un autre programme. Ferme-la puis réessaie.") from error
+    for file in (*sidecars(base), *(compilation_folder(output) / THUMBNAIL_FOLDER / f"{path.stem}.jpg" for path in videos)):
         file.unlink(missing_ok=True)
-    if video.parent.name == video.stem:
+    if video.parent.name == base.stem:
         # Files added by hand stay, with their folder.
         try:
             video.parent.rmdir()

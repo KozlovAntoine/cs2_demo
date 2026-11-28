@@ -24,9 +24,11 @@ let suggestionList = [];
 function loadSuggestionEdits() {
     try {
         const saved = JSON.parse(localStorage.getItem(SUGGESTIONS_STORAGE_KEY));
-        if (saved && typeof saved.dismissed === "object" && typeof saved.custom === "object") return saved;
+        if (saved && typeof saved.dismissed === "object" && typeof saved.custom === "object") {
+            return { ...saved, used: saved.used && typeof saved.used === "object" ? saved.used : {} };
+        }
     } catch { }
-    return { dismissed: {}, custom: {} };
+    return { dismissed: {}, custom: {}, used: {} };
 }
 
 function saveSuggestionEdits() {
@@ -153,11 +155,14 @@ function rankSuggestions(list, published) {
     const value = ({ generated: clips }) => clips.filter((clip) => clip.favorite).length + clips.length * 0.5
         + clips.reduce((sum, clip) => sum + (clip.potentialScore ?? 0), 0) * 0.2
         - clips.filter((clip) => published.has(compilationClipId(clip))).length;
-    return list.sort((a, b) => value(b) - value(a) || a.id.localeCompare(b.id));
+    // Suggestions already used or published come after the ones still to make.
+    const used = (suggestion) => Number(suggestion.used);
+    return list.sort((a, b) => used(a) - used(b) || value(b) - value(a) || a.id.localeCompare(b.id));
 }
 
 function suggestionFilters() {
-    return { map: byId("sugg-map").value, mode: byId("sugg-mode").value, anchor: byId("sugg-anchor").value };
+    return { map: byId("sugg-map").value, mode: byId("sugg-mode").value, anchor: byId("sugg-anchor").value,
+        status: byId("sugg-status").value };
 }
 
 function renderSuggestionMaps() {
@@ -180,10 +185,18 @@ function renderCompilationSuggestions() {
         && (!filters.map || suggestion.map === filters.map)
         && (!filters.anchor || suggestion.anchor === filters.anchor)
         && (!filters.mode || (filters.mode === "mix") === (suggestion.mode === "mix")))
-        .map((suggestion) => ({ ...suggestion, clips: suggestionClips(suggestion),
-            generated: suggestionClips({ ...suggestion, id: "" }) }))
+        .map((suggestion) => {
+            const clips = suggestionClips(suggestion);
+            const publishedCount = clips.filter((clip) => published.has(compilationClipId(clip))).length;
+            const usedAt = suggestionEdits.used[suggestion.id];
+            // Half of its clips or more already in a generated compilation: shown as published.
+            const isPublished = clips.length > 0 && publishedCount * 2 >= clips.length;
+            return { ...suggestion, clips, generated: suggestionClips({ ...suggestion, id: "" }),
+                publishedCount, usedAt, isPublished, used: Boolean(usedAt) || isPublished };
+        })
         // Already published as a whole: nothing new to make.
-        .filter(({ clips }) => clips.length && !clips.every((clip) => published.has(compilationClipId(clip)))), published);
+        .filter(({ clips, publishedCount, used }) => clips.length && publishedCount < clips.length
+            && (!filters.status || (filters.status === "used") === used)), published);
     byId("sugg-count").textContent = `${suggestionList.length} ${suggestionList.length === 1 ? "suggestion" : "suggestions"}`;
     const restore = byId("sugg-restore");
     restore.hidden = dismissedCount === 0;
@@ -196,7 +209,7 @@ function renderCompilationSuggestions() {
     more.textContent = `Voir plus (${suggestionList.length - suggestionShown})`;
 }
 
-function suggestionClipRow(suggestion, clip, published, onRemove) {
+function suggestionClipRow(suggestion, clip, published, onRemove, onOpen) {
     const item = document.createElement("li");
     item.style.setProperty("--tint", KIND_COLORS[clip.kind] ?? "");
     const image = document.createElement("img");
@@ -218,7 +231,7 @@ function suggestionClipRow(suggestion, clip, published, onRemove) {
     remove.title = `Retirer · ${clip.player}`;
     remove.setAttribute("aria-label", remove.title);
     remove.addEventListener("click", onRemove);
-    item.append(image, text, remove);
+    item.append(clipOpenButton(clip, image, text, onOpen), remove);
     return item;
 }
 
@@ -242,8 +255,9 @@ function addChoices(suggestion) {
 
 function suggestionCard(suggestion, published) {
     const card = document.createElement("li");
-    card.className = "sugg-card";
     const custom = Boolean(suggestionEdits.custom[suggestion.id]);
+    const { usedAt, isPublished } = suggestion;
+    card.className = suggestion.used ? "sugg-card is-used" : "sugg-card";
     const heading = document.createElement("div");
     heading.className = "sugg-heading";
     const title = document.createElement("h3");
@@ -254,12 +268,23 @@ function suggestionCard(suggestion, published) {
     meta.textContent = [suggestion.anchor === "launch" ? "Même lancer" : "Même cible",
         `${favorites} ${favorites === 1 ? "favori" : "favoris"}`, custom && "modifiée"].filter(Boolean).join(" · ");
     heading.append(title, meta);
+    if (suggestion.used) {
+        const badge = document.createElement("span");
+        badge.className = "sugg-used";
+        const date = new Date(usedAt);
+        const when = usedAt && !Number.isNaN(date.getTime())
+            ? ` le ${date.toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}` : "";
+        badge.textContent = [usedAt && `✓ Utilisée${when}`,
+            isPublished && `${suggestion.publishedCount}/${suggestion.clips.length} clips déjà publiés`].filter(Boolean).join(" · ");
+        heading.prepend(badge);
+    }
 
     const list = document.createElement("ol");
     list.className = "comp-draft-list sugg-list";
     const ids = suggestion.clips.map(compilationClipId);
+    const playable = suggestion.clips.map((clip) => ({ clip, match: suggestion.match }));
     list.append(...suggestion.clips.map((clip, index) => suggestionClipRow(suggestion, clip, published,
-        () => editSuggestion(suggestion, ids.filter((_, other) => other !== index)))));
+        () => editSuggestion(suggestion, ids.filter((_, other) => other !== index)), () => openClipPlayer(playable, index))));
 
     const add = document.createElement("select");
     add.className = "sugg-add";
@@ -278,9 +303,15 @@ function suggestionCard(suggestion, published) {
     const use = document.createElement("button");
     use.type = "button";
     use.className = "primary-button comp-small";
-    use.textContent = `Utiliser (${ids.length})`;
+    use.className = suggestion.used ? "zone-button comp-small" : "primary-button comp-small";
+    use.textContent = `${suggestion.used ? "Réutiliser" : "Utiliser"} (${ids.length})`;
     use.disabled = ids.length === 0;
-    use.addEventListener("click", () => useSuggestion(ids));
+    use.addEventListener("click", () => {
+        if (!useSuggestion(ids)) return;
+        suggestionEdits.used[suggestion.id] = new Date().toISOString();
+        saveSuggestionEdits();
+        renderCompilationSuggestions();
+    });
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "zone-button comp-small comp-card-delete";
@@ -292,6 +323,18 @@ function suggestionCard(suggestion, published) {
         renderCompilationSuggestions();
     });
     actions.append(use, remove);
+    if (usedAt) {
+        const unmark = document.createElement("button");
+        unmark.type = "button";
+        unmark.className = "zone-button comp-small";
+        unmark.textContent = "Marquer à faire";
+        unmark.addEventListener("click", () => {
+            delete suggestionEdits.used[suggestion.id];
+            saveSuggestionEdits();
+            renderCompilationSuggestions();
+        });
+        actions.append(unmark);
+    }
     if (custom) {
         const reset = document.createElement("button");
         reset.type = "button";
@@ -310,7 +353,7 @@ function suggestionCard(suggestion, published) {
 
 function useSuggestion(ids) {
     if (state.ids.length && state.ids.join() !== ids.join()
-        && !confirm(`Remplacer les ${state.ids.length} clips de la nouvelle compilation par cette suggestion ?`)) return;
+        && !confirm(`Remplacer les ${state.ids.length} clips de la nouvelle compilation par cette suggestion ?`)) return false;
     state.ids = [...ids];
     state.active = true;
     state.description = "";
@@ -318,9 +361,10 @@ function useSuggestion(ids) {
     renderDraft();
     byId("comp-draft-title").scrollIntoView({ behavior: "smooth", block: "start" });
     showStatus("Suggestion chargée. Vérifie l’ordre puis génère la compilation.");
+    return true;
 }
 
-for (const id of ["sugg-map", "sugg-mode", "sugg-anchor"]) {
+for (const id of ["sugg-map", "sugg-mode", "sugg-anchor", "sugg-status"]) {
     byId(id).addEventListener("change", () => {
         suggestionShown = SUGGESTIONS_PER_PAGE;
         renderCompilationSuggestions();

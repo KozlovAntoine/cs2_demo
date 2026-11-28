@@ -34,7 +34,8 @@ from compilation_library import (
 import youtube_publish
 from explorer_window import show_in_explorer
 from compilation_capture import MissingDemos, prepare_hq_clips
-from compilation_video import COMPILATION_FOLDER, DESCRIPTION_MAX, MAX_CLIPS, generate_compilation
+from compilation_video import (COMPILATION_FOLDER, DESCRIPTION_MAX, MAX_CLIPS, compilation_base, compilation_versions,
+                               generate_compilation, render_platform_versions)
 from portrait_video import existing_portrait, generate_portrait, portrait_folder
 from replay_library import delete_replay, list_replays, load_replay, replay_name, saved_demo, storage_usage
 from round_replay import FIRST_HALF_ROUNDS, player_heatmap, replay_index
@@ -476,6 +477,21 @@ class App:
                                   description=f"Compilation 9:16 · {len(items)} clips · réenregistrement {'oui' if recapture else 'non'}",
                                   compilation=True)
 
+    def start_platform_versions(self, data):
+        """Renders the three platform versions of an existing compilation, next to its videos."""
+        with self.lock:
+            if self.busy():
+                raise ValueError("Un export ou une compilation est déjà en cours.")
+            video = compilation_video(self.output, data.get("file"))
+
+            def render(report):
+                render_platform_versions(self.output, video, report)
+                # The card keeps its video: it now lists the versions.
+                return {"file": video.name}
+
+            return self.start_job(render, log_kind="compilation", controllable=True,
+                                  description=f"Versions par plateforme · {video.name}", compilation=True)
+
     def open_compilations(self, name=None):
         folder = self.output / COMPILATION_FOLDER
         if not folder.is_dir():
@@ -504,6 +520,8 @@ class App:
                 raise ValueError("Connecte d’abord ta chaîne YouTube.")
             video, title, description = post_text(self.output, data.get("file"))
             name = video.name
+            # The YouTube version, laid out around the Shorts interface, when it exists.
+            video = compilation_versions(compilation_base(video)).get("youtube", video)
 
             def upload(report):
                 result = youtube_publish.upload_video(video, title, description, privacy, report)
@@ -869,6 +887,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.json_response(youtube_publish.disconnect())
             elif self.path == "/api/youtube/upload":
                 self.json_response({"job": app.start_youtube_upload(data)}, HTTPStatus.ACCEPTED)
+            elif self.path == "/api/compilations/versions":
+                self.json_response({"job": app.start_platform_versions(data)}, HTTPStatus.ACCEPTED)
             elif self.path == "/api/compilations/update":
                 with app.lock:
                     self.json_response({"compilation": update_compilation(app.output, data)})

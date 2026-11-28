@@ -42,6 +42,7 @@
           </div>
           <textarea id="comp-description" rows="12" maxlength="2200" spellcheck="false"></textarea>
           <p class="comp-hint"><span id="comp-description-length"></span> · La 1<sup>re</sup> ligne sert de titre YouTube.</p>
+          <p class="comp-hint">Trois vidéos sont générées, une par plateforme : TikTok, Instagram et YouTube, chacune avec ses titres placés hors de l’interface de l’appli.</p>
           <label class="compilation-recapture" title="Relance CS2 pour les clips pas encore faits en 1080p, avec la vue de l’ennemi touché quand il est proche, et un viseur vert statique. Ta config CS2 est remise en place après."><input id="comp-recapture" type="checkbox" checked>
             <span>Réenregistrer en 1080p avec la POV ennemie <small>(lance CS2)</small></span></label>
           <div class="comp-actions">
@@ -68,6 +69,11 @@
             <option value="">Même lancer ou même cible</option>
             <option value="launch">Même lancer</option>
             <option value="impact">Même cible</option>
+          </select>
+          <select id="sugg-status" aria-label="État">
+            <option value="">À faire et utilisées</option>
+            <option value="todo">À faire</option>
+            <option value="used">Déjà utilisées</option>
           </select>
           <button id="sugg-restore" class="zone-button comp-small" type="button" hidden></button>
         </div>
@@ -101,6 +107,11 @@
       <div class="comp-card-body">
         <h3 class="comp-title"></h3>
         <p class="comp-meta comp-muted"></p>
+        <div class="comp-versions-block">
+          <p class="comp-versions-title">Versions par plateforme</p>
+          <ul class="comp-versions"></ul>
+          <button class="zone-button comp-small comp-card-versions" type="button" hidden>Créer les 3 versions</button>
+        </div>
         <ul class="comp-links"></ul>
         <details class="comp-details">
           <summary>Description</summary>
@@ -119,6 +130,20 @@
       </div>
     </li>
   </template>
+
+  <dialog id="clip-player" class="clip-player" aria-labelledby="clip-player-title">
+    <div class="clip-player-bar">
+      <div class="clip-player-heading">
+        <h2 id="clip-player-title"></h2>
+        <p id="clip-player-meta" class="comp-muted"></p>
+      </div>
+      <span id="clip-player-position" class="comp-muted"></span>
+      <button id="clip-player-prev" class="zone-button" type="button" aria-label="Clip précédent" title="Clip précédent (←)">←</button>
+      <button id="clip-player-next" class="zone-button" type="button" aria-label="Clip suivant" title="Clip suivant (→)">→</button>
+      <button id="clip-player-close" class="zone-button" type="button" aria-label="Fermer" title="Fermer (Échap)">✕</button>
+    </div>
+    <video id="clip-player-video" controls playsinline></video>
+  </dialog>
 
   <dialog id="comp-dialog">
     <form method="dialog">
