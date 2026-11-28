@@ -21,15 +21,16 @@ ALIGN = {"left": 4, "center": 5, "right": 6}
 # CS2's health and weapon bar: the bottom rows of the game, on a game 1180 px tall.
 HUD_CROP = 104
 
+# The team line sits 8 px lower than in the editor, so that a name's descenders (the y of yuurih) clear it.
 PROFILES = {
     "tiktok": {
         "frame": {"top": 311, "bottom": 1556, "crop": HUD_CROP}, "bar": {"hidden": True},
         "band": {"x": 540, "y": 178, "size": 50, "chevron": False}, "callout": {"x": 540, "y": 252, "size": 92},
         "counter": {"x": 1040, "y": 271, "size": 32, "align": "right"},
         "name": {"x": 35, "y": 1605, "size": 82, "max": 520, "align": "left"},
-        "team": {"x": 35, "y": 1655, "size": 32, "align": "left"},
+        "team": {"x": 35, "y": 1663, "size": 32, "align": "left"},
         "badge": {"x": 35, "y": 1605, "size": 34, "max": 540, "h": 52, "align": "left"},
-        "effect": {"x": 35, "y": 1655, "size": 28, "align": "left"},
+        "effect": {"x": 35, "y": 1663, "size": 28, "align": "left"},
         "howto": {"y": 1587, "size": 24}, "keys": {"x": 905, "y": 1636, "scale": 0.8, "align": "right"},
     },
     "instagram": {
@@ -37,9 +38,9 @@ PROFILES = {
         "band": {"x": 540, "y": 95, "size": 38, "chevron": False}, "callout": {"x": 540, "y": 185, "size": 104, "max": 726},
         "counter": {"x": 1011, "y": 208, "size": 32, "align": "right"},
         "name": {"x": 79, "y": 1540, "size": 82, "max": 520, "align": "left"},
-        "team": {"x": 79, "y": 1590, "size": 32, "align": "left"},
+        "team": {"x": 79, "y": 1598, "size": 32, "align": "left"},
         "badge": {"x": 79, "y": 1540, "size": 34, "max": 540, "h": 52, "align": "left"},
-        "effect": {"x": 79, "y": 1590, "size": 28, "align": "left"},
+        "effect": {"x": 79, "y": 1598, "size": 28, "align": "left"},
         "howto": {"y": 1522, "size": 24}, "keys": {"x": 905, "y": 1571, "scale": 0.8, "align": "right"},
     },
     "youtube": {
@@ -47,9 +48,9 @@ PROFILES = {
         "band": {"x": 540, "y": 95, "size": 38, "chevron": False}, "callout": {"x": 540, "y": 185, "size": 104, "max": 710},
         "counter": {"x": 1003, "y": 208, "size": 32, "align": "right"},
         "name": {"x": 80, "y": 1574, "size": 82, "max": 520, "align": "left"},
-        "team": {"x": 80, "y": 1624, "size": 32, "align": "left"},
+        "team": {"x": 80, "y": 1632, "size": 32, "align": "left"},
         "badge": {"x": 80, "y": 1574, "size": 34, "max": 520, "h": 52, "align": "left"},
-        "effect": {"x": 80, "y": 1624, "size": 28, "align": "left"},
+        "effect": {"x": 80, "y": 1632, "size": 28, "align": "left"},
         "howto": {"y": 1556, "size": 24}, "keys": {"x": 860, "y": 1605, "scale": 0.8, "align": "right"},
     },
 }

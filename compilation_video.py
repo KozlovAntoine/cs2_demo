@@ -131,14 +131,55 @@ def title_card(item, index, total, duration):
     return card
 
 
-def render_segment(ffmpeg, ffprobe, item, index, total, work, layout=None):
+# The freeze before the throw, as measured on a competitor's video: the game stops on one frame, zoomed twice
+# around the crosshair, for about 0.65 s, then resumes where it stopped.
+FREEZE = {"lead": 0.1, "hold": 0.65, "zoom": 2.0}
+# A jump throw is frozen before the jump, while the crosshair is still on the lineup. Read from demos, the jump
+# comes about 0.12 s before the release; without the recorded press it is taken this long before it.
+JUMP_LEAD_SECONDS = 0.15
+
+
+def freeze_moment(card, freeze):
+    """When to stop the game: just before the release, or just before the jump on a jump throw."""
+    launch = card.get("launch")
+    if launch is None:
+        return None
+    moment = launch
+    for key in card["keys"]:
+        if key.get("label") != "JUMP":
+            continue
+        # The last press before the release (a jump throw jumps a few frames before letting go).
+        presses = [start for start, _ in key.get("held") or [] if launch - 1.0 <= start <= launch]
+        moment = min(moment, max(presses) if presses else launch - JUMP_LEAD_SECONDS)
+    return max(0.0, moment - freeze["lead"])
+
+
+def freeze_card(card, at, hold):
+    """The titles' moments after the freeze come hold seconds later; the clip gets that much longer."""
+    def later(value):
+        return value + hold if isinstance(value, (int, float)) and value >= at else value
+
+    card = {**card, "duration": card["duration"] + hold, "launch": later(card.get("launch")), "pop": later(card.get("pop"))}
+    card["keys"] = [{**key, "held": [[later(start), later(end)] for start, end in key["held"]] if key.get("held") else key.get("held")}
+                    for key in card["keys"]]
+    card["povs"] = [{**pov, "at": later(pov["at"]), "until": later(pov.get("until"))} for pov in card.get("povs") or []]
+    card["pov"] = card["povs"][0] if card["povs"] else None
+    return card
+
+
+def render_segment(ffmpeg, ffprobe, item, index, total, work, layout=None, freeze=None):
     """One clip with its titles. A platform layout moves the titles and the game frame, and brings its fonts,
-    copied into the work folder as fonts/."""
+    copied into the work folder as fonts/. freeze ({"lead", "hold", "zoom"}) stops the game just before the throw,
+    zoomed on the crosshair."""
     clip_file = Path(item["file"]).resolve()
     duration, audio = probe(ffprobe, clip_file)
+    card = title_card(item, index, total, duration)
+    at = freeze_moment(card, freeze) if freeze else None
+    if at is not None:
+        card = freeze_card(card, at, freeze["hold"])
     # Named relative to the work folder: a drive colon would need escaping inside the filter graph.
     script = f"titles-{index:02d}.ass"
-    (work / script).write_text(titles(title_card(item, index, total, duration), FPS, layout), encoding="utf-8")
+    (work / script).write_text(titles(card, FPS, layout), encoding="utf-8")
     frame_top, front = FRAME_TOP, (f"scale={WIDTH}:{FRAME_HEIGHT}:force_original_aspect_ratio=increase:flags=lanczos,"
                                    f"crop={WIDTH}:{FRAME_HEIGHT},setsar=1")
     fonts = ""
@@ -154,9 +195,40 @@ def render_segment(ffmpeg, ffprobe, item, index, total, work, layout=None):
     inputs = ["-i", clip_file]
     if not audio:
         inputs += ["-f", "lavfi", "-t", f"{duration:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
-    fade_out = max(0, duration - FADE_SECONDS)
-    graph = [
-        f"[0:v]fps={FPS},split=2[bg][fg]",
+    hold = freeze["hold"] if at is not None else 0.0
+    total_duration = duration + hold
+    fade_out = max(0, total_duration - FADE_SECONDS)
+    source = f"[0:v]fps={FPS}"
+    audio_in = f"[{'0' if audio else '1'}:a]aresample=48000,aformat=channel_layouts=stereo"
+    graph = []
+    if at is not None:
+        # One frame repeated: the blurred background and the game stop together, and nothing is skipped.
+        first, repeats = round(at * FPS), round(hold * FPS)
+        source += f",loop=loop={repeats}:size=1:start={first},setpts=N/{FPS}/TB"
+        frame_height = (layout.frame_bottom - layout.frame_top) if layout is not None and getattr(layout, "fonts_dir", None) \
+            else FRAME_HEIGHT
+        crop = getattr(layout, "frame_crop", 0) if layout is not None else 0
+        # The crosshair is the middle of the game, which is scaled to cover the frame and cropped from its top.
+        scaled = frame_height * 1180 / (1180 - crop) if crop else frame_height
+        zoom = freeze["zoom"]
+        window_w, window_h = WIDTH / zoom, frame_height / zoom
+        x = min(max(WIDTH / 2 - window_w / 2, 0), WIDTH - window_w)
+        y = min(max(scaled / 2 - window_h / 2, 0), frame_height - window_h)
+        start, end = first / FPS, (first + repeats + 1) / FPS
+        # In RGB the zoomed piece keeps an odd height (TikTok's frame is 1245 px), so the three pieces fit.
+        front += (f",format=rgb24,split=3[f1][f2][f3];[f1]trim=end={start:.4f},setpts=PTS-STARTPTS[p1];"
+                  f"[f2]trim=start={start:.4f}:end={end:.4f},setpts=PTS-STARTPTS,"
+                  f"crop={window_w:.2f}:{window_h:.2f}:{x:.2f}:{y:.2f},scale={WIDTH}:{frame_height}:flags=lanczos,setsar=1[p2];"
+                  f"[f3]trim=start={end:.4f},setpts=PTS-STARTPTS[p3];[p1][p2][p3]concat=n=3:v=1:a=0")
+        # Silence while the game is stopped.
+        graph.append(f"{audio_in},asplit=2[a1][a2]")
+        graph.append(f"[a1]atrim=end={at:.4f},asetpts=PTS-STARTPTS[s1]")
+        graph.append(f"anullsrc=r=48000:cl=stereo,atrim=duration={hold:.4f}[s2]")
+        graph.append(f"[a2]atrim=start={at:.4f},asetpts=PTS-STARTPTS[s3]")
+        graph.append("[s1][s2][s3]concat=n=3:v=0:a=1[audio]")
+        audio_in = "[audio]anull"
+    graph += [
+        f"{source},split=2[bg][fg]",
         # Blur a small copy for speed, then scale it to fill the vertical frame.
         f"[bg]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,gblur=sigma=12,"
         f"eq=brightness=-0.22:saturation=0.75,scale={WIDTH}:{HEIGHT}[back]",
@@ -164,12 +236,11 @@ def render_segment(ffmpeg, ffprobe, item, index, total, work, layout=None):
         f"[fg]{front}[front]",
         f"[back][front]overlay=0:{frame_top},ass={script}{fonts},fade=t=in:st=0:d={FADE_SECONDS},"
         f"fade=t=out:st={fade_out:.3f}:d={FADE_SECONDS},format=yuv420p[v]",
-        f"[{'0' if audio else '1'}:a]aresample=48000,aformat=channel_layouts=stereo,"
-        f"afade=t=in:st=0:d={FADE_SECONDS},afade=t=out:st={fade_out:.3f}:d={FADE_SECONDS}[a]",
+        f"{audio_in},afade=t=in:st=0:d={FADE_SECONDS},afade=t=out:st={fade_out:.3f}:d={FADE_SECONDS}[a]",
     ]
     segment = work / f"segment-{index:02d}.mp4"
     run([ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *inputs,
-         "-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]", "-t", f"{duration:.3f}",
+         "-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]", "-t", f"{total_duration:.3f}",
          "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-r", str(FPS), "-c:a", "aac", "-b:a", "192k",
          "-movflags", "+faststart", segment.name], capture_output=True, encoding="utf-8", cwd=work)
     if not segment.is_file() or not segment.stat().st_size:
@@ -247,15 +318,22 @@ def compilation_items(output, meta):
     return items
 
 
-def render_platform_versions(output, video, report, platforms=None):
+def render_platform_versions(output, video, report, platforms=None, installation=None):
     """One video per platform next to a compilation's video, named after it with the platform:
-    "<compilation> TikTok.mp4". Returns the new files."""
+    "<compilation> TikTok.mp4". With a CS Demo Manager installation, clips whose 1080p capture is missing or
+    outdated are captured again first. Returns the new files."""
     from platform_layouts import platform_layouts
 
     ffmpeg, ffprobe = ffmpeg_tools()
     base = compilation_base(video)
     meta = json.loads(base.with_suffix(".json").read_text(encoding="utf-8"))
+    if installation is not None:
+        from compilation_capture import prepare_hq_clips
+        prepare_hq_clips(output, installation, [{"exportId": clip["exportId"], "file": clip["file"]}
+                                                for clip in meta.get("clips") or []], report)
     items = compilation_items(output, meta)
+    from clip_details import fill_details
+    fill_details(output, items, report)
     made = []
     for layout in platform_layouts(ffmpeg, platforms):
         target = version_path(base, layout.name)
@@ -266,15 +344,17 @@ def render_platform_versions(output, video, report, platforms=None):
 
 
 def assemble(output, ffmpeg, ffprobe, items, report, target, layout=None):
-    """Renders every clip with its titles, joins them and moves the video to target."""
+    """Renders every clip with its titles, joins them and moves the video to target. The platform versions stop the
+    game on the lineup just before each throw (FREEZE); the default video does not."""
     label = layout.label if layout else "Compilation"
+    freeze = FREEZE if layout is not None else None
     with tempfile.TemporaryDirectory(prefix=".compilation-", dir=output) as directory:
         work = Path(directory)
         segments = []
         for index, item in enumerate(items, 1):
             job_checkpoint()
             report(label, f"Clip {index}/{len(items)} · {item['clip'].get('player', '')} · {item['title']}")
-            segments.append(render_segment(ffmpeg, ffprobe, item, index, len(items), work, layout))
+            segments.append(render_segment(ffmpeg, ffprobe, item, index, len(items), work, layout, freeze))
         report(label, "Assemblage des clips…")
         playlist = work / "segments.txt"
         playlist.write_text("".join(f"file '{segment.name}'\n" for segment in segments), encoding="utf-8")
@@ -299,7 +379,10 @@ def generate_compilation(output, items, report, description="", platforms=tuple(
     base = compilation_target(folder, compilation_name(items))
     try:
         if platforms:
+            from clip_details import fill_details
             from platform_layouts import platform_layouts
+            # Older clips lack the team, the side and the held keys the platform titles and the freeze use.
+            fill_details(output, items, report)
             videos = [assemble(output, ffmpeg, ffprobe, items, report, version_path(base, layout.name), layout)
                       for layout in platform_layouts(ffmpeg, platforms)]
         else:

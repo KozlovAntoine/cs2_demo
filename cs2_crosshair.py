@@ -37,6 +37,13 @@ CROSSHAIR_COMMANDS = (
     "cl_crosshair_outlinethickness 1",
     "cl_crosshairgap_useweaponvalue 0",
     "cl_crosshair_recoil 0",
+    # CS2 swaps in a full-screen grenade crosshair (-1x / 1x / 1y marks) when a grenade is held for a while:
+    # the clips keep the green crosshair instead.
+    "cl_grenadecrosshair_smoke 0",
+    "cl_grenadecrosshair_flash 0",
+    "cl_grenadecrosshair_fire 0",
+    "cl_grenadecrosshair_explosive 0",
+    "cl_grenadecrosshair_decoy 0",
     # Server announcements and chat from the match stay out of the clips (cl_chatfilters has no effect in CS2).
     "sv_cheats 1",
     "hidehud 128",

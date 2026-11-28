@@ -479,8 +479,10 @@ function renderVersions(card, item) {
     list.replaceChildren(...rows);
     const make = card.querySelector(".comp-card-versions");
     const complete = VERSION_ORDER.every((platform) => versions[platform]);
-    make.hidden = complete;
-    make.textContent = Object.keys(versions).length ? "Créer les versions manquantes" : "Créer les 3 versions";
+    // Complete versions can be made again, after a layout change or a new capture.
+    make.textContent = complete ? "Refaire les 3 versions" : Object.keys(versions).length ? "Créer les versions manquantes"
+        : "Créer les 3 versions";
+    make.title = "Recapte en 1080p avec CS2 les clips dont la capture manque ou est périmée, puis rend une vidéo par plateforme";
     make.disabled = byId("comp-start").dataset.busy === "true";
 }
 

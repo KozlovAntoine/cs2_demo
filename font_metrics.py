@@ -11,6 +11,9 @@ import tempfile
 from pathlib import Path
 
 SAMPLE_SIZE, SAMPLE_Y, CANVAS = 400, 600, (1600, 1200)
+# Widths are measured smaller, on a wider canvas: a long title at the capitals' size ran off a 1600 px canvas and
+# measured short, which made the enemy badge narrower than its text.
+WIDTH_SIZE, WIDTH_CANVAS = 80, (4000, 400)
 CACHE = Path(__file__).resolve().parent / ".local" / "font-metrics.json"
 FONTS_DIR = Path(__file__).resolve().parent / "fonts"
 _cache = None
@@ -34,9 +37,9 @@ def _store(key, value):
     return value
 
 
-def _render(ffmpeg, font, text, size, spacing, fonts_dir):
-    """The rows and columns that hold the text's pixels, drawn white on black with its top-left at (100, 100)."""
-    width, height = CANVAS
+def _render(ffmpeg, font, text, size, spacing, fonts_dir, canvas=CANVAS, y=SAMPLE_Y):
+    """The rows and columns that hold the text's pixels, drawn white on black, centred at (width / 2, y)."""
+    width, height = canvas
     escaped = text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
     script = ("[Script Info]\nScriptType: v4.00+\nPlayResX: {w}\nPlayResY: {h}\nScaledBorderAndShadow: yes\n\n"
               "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
@@ -45,7 +48,7 @@ def _render(ffmpeg, font, text, size, spacing, fonts_dir):
               "Style: Base,{font},{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1\n\n"
               "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
               "Dialogue: 0,0:00:00.00,0:00:01.00,Base,,0,0,0,,{{\\an5\\pos({x},{y})\\fsp{spacing}\\b700}}{text}\n").format(
-        w=width, h=height, font=font, size=size, x=width // 2, y=SAMPLE_Y, spacing=spacing, text=escaped)
+        w=width, h=height, font=font, size=size, x=width // 2, y=y, spacing=spacing, text=escaped)
     with tempfile.TemporaryDirectory(prefix="font-metrics-") as directory:
         work = Path(directory)
         (work / "sample.ass").write_text(script, encoding="utf-8")
@@ -64,6 +67,8 @@ def _render(ffmpeg, font, text, size, spacing, fonts_dir):
     columns = [x for x in range(width) if any(pixels[y * width + x] > 128 for y in rows)]
     if not rows:
         raise ValueError(f"La police {font} n’a rien dessiné.")
+    if columns[0] == 0 or columns[-1] == width - 1:
+        raise ValueError(f"« {text} » dépasse le canevas de mesure.")
     return rows[0], rows[-1] + 1, columns[0], columns[-1] + 1
 
 
@@ -80,10 +85,11 @@ def text_width(ffmpeg, font, size, text, spacing=0, fonts_dir=FONTS_DIR):
     """Ink width of a text at a libass size, in pixels: what a box around it has to hold."""
     if not text.strip():
         return 0.0
-    key = f"width|{font}|{text}|{spacing}"
+    key = f"width2|{font}|{text}|{spacing}"
     if key not in _load():
-        _, _, left, right = _render(ffmpeg, font, text, SAMPLE_SIZE, spacing * SAMPLE_SIZE / max(size, 1), fonts_dir)
-        _store(key, (right - left) / SAMPLE_SIZE)
+        _, _, left, right = _render(ffmpeg, font, text, WIDTH_SIZE, spacing * WIDTH_SIZE / max(size, 1), fonts_dir,
+                                    WIDTH_CANVAS, WIDTH_CANVAS[1] // 2)
+        _store(key, (right - left) / WIDTH_SIZE)
     return _load()[key] * size
 
 

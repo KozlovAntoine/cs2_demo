@@ -485,7 +485,13 @@ class App:
             video = compilation_video(self.output, data.get("file"))
 
             def render(report):
-                render_platform_versions(self.output, video, report)
+                # Clips without an up-to-date 1080p capture are captured again with CS2, as for a new compilation.
+                try:
+                    render_platform_versions(self.output, video, report, installation=find_csdm(self.csdm))
+                except MissingDemos as error:
+                    with self.lock:
+                        self.job["missingDemos"] = error.missing
+                    raise
                 # The card keeps its video: it now lists the versions.
                 return {"file": video.name}
 
