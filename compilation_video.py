@@ -22,6 +22,7 @@ DESCRIPTION_MAX = 2200
 META_VERSION = 1
 COMPILATION_FOLDER = "compilations"
 KIND_LABELS = {"smoke": "SMOKE", "flash": "FLASH", "he": "HE", "molo": "MOLOTOV", "combo": "COMBO"}
+PLURAL_LABELS = {"smoke": "SMOKES", "flash": "FLASHES", "he": "HE GRENADES", "molo": "MOLOTOVS"}
 KIND_COLORS = {"smoke": "#8dd3f3", "flash": "#f7df88", "molo": "#fa9c77", "he": "#ed91af", "combo": "#8fe3bd"}
 SIDE_COLORS = {"t": "#f29423", "ct": "#378ef0"}
 NEUTRAL_COLOR = "#9aa3ae"
@@ -107,8 +108,13 @@ def title_card(item, index, total, duration):
 
     band = KIND_LABELS[kind]
     if kind == "combo" and clip.get("throws"):
-        # "COMBO · SMOKE + SMOKE + FLASH"
-        band = f"{band} · {' + '.join(KIND_LABELS.get(throw.get('kind'), '') for throw in clip['throws'])}"
+        kinds = [throw.get("kind") for throw in clip["throws"]]
+        if len(set(kinds)) == 1 and kinds[0] in PLURAL_LABELS:
+            # Throws of one kind: "SMOKES".
+            band = PLURAL_LABELS[kinds[0]]
+        else:
+            # "COMBO · SMOKE + SMOKE + FLASH"
+            band = f"{band} · {' + '.join(KIND_LABELS.get(kind, '') for kind in kinds)}"
     card = {
         "duration": duration, "color": KIND_COLORS[kind], "band": f"{map_label(item['map'])} · {band}",
         "title": item["title"].upper(), "counter": f"{index:02d}/{total:02d}" if total > 1 else None,
@@ -117,6 +123,13 @@ def title_card(item, index, total, duration):
         "team_color": SIDE_COLORS.get(side, NEUTRAL_COLOR), "keys": controls_keys(clip),
         "launch": moment("launchTick"), "pop": moment("activationTick"), "povs": [],
     }
+    # Every release shown in this video: a combo's throws one after another, or the single throw.
+    launches = []
+    for throw in clip.get("throws") or []:
+        tick, start = throw.get("launchTick"), clip.get("startTick")
+        if isinstance(tick, (int, float)) and isinstance(start, (int, float)) and 0 <= (tick - start) / TICK_RATE < duration:
+            launches.append((tick - start) / TICK_RATE)
+    card["launches"] = sorted(launches) or ([card["launch"]] if card["launch"] is not None else [])
     for pov in clip_povs(clip):
         if not isinstance(pov.get("offset"), (int, float)) or not 0 < pov["offset"] < duration:
             continue
@@ -143,19 +156,28 @@ FREEZE = {"lead": 0.1, "hold": 0.65, "zoom": 2.0}
 JUMP_LEAD_SECONDS = 0.15
 
 
+def freeze_moments(card, freeze):
+    """When to stop the game, once per throw in the clip: just before the release, or just before the jump on a
+    jump throw. In clip seconds, without the freezes, sorted."""
+    jump = next((key for key in card["keys"] if key.get("label") == "JUMP"), None)
+    moments = []
+    for launch in card.get("launches") or ([card["launch"]] if card.get("launch") is not None else []):
+        moment = launch
+        if jump is not None:
+            # The last press before this release (a jump throw jumps a few frames before letting go).
+            presses = [start for start, _ in jump.get("held") or [] if launch - 1.0 <= start <= launch]
+            moment = min(moment, max(presses) if presses else launch - JUMP_LEAD_SECONDS)
+        moment = max(0.0, moment - freeze["lead"])
+        # Two throws too close together share one freeze.
+        if not moments or moment - moments[-1] > 0.2:
+            moments.append(moment)
+    return moments
+
+
 def freeze_moment(card, freeze):
-    """When to stop the game: just before the release, or just before the jump on a jump throw."""
-    launch = card.get("launch")
-    if launch is None:
-        return None
-    moment = launch
-    for key in card["keys"]:
-        if key.get("label") != "JUMP":
-            continue
-        # The last press before the release (a jump throw jumps a few frames before letting go).
-        presses = [start for start, _ in key.get("held") or [] if launch - 1.0 <= start <= launch]
-        moment = min(moment, max(presses) if presses else launch - JUMP_LEAD_SECONDS)
-    return max(0.0, moment - freeze["lead"])
+    """The first freeze of the clip, or None."""
+    moments = freeze_moments(card, freeze)
+    return moments[0] if moments else None
 
 
 def freeze_card(card, at, hold):
@@ -184,9 +206,10 @@ def render_segment(ffmpeg, ffprobe, item, index, total, work, layout=None, freez
         duration = max(0.1, min(length, duration - start))
         trim = ["-ss", f"{start:.3f}", "-t", f"{duration:.3f}"]
     card = title_card(item, index, total, duration)
-    at = freeze_moment(card, freeze) if freeze else None
-    if at is not None:
-        card = freeze_card(card, at, freeze["hold"])
+    moments = freeze_moments(card, freeze) if freeze else []
+    for order, at in enumerate(moments):
+        # Each freeze pushes the next ones by its length.
+        card = freeze_card(card, at + order * freeze["hold"], freeze["hold"])
     # Named relative to the work folder: a drive colon would need escaping inside the filter graph.
     script = f"titles-{index:02d}.ass"
     (work / script).write_text(titles(card, FPS, layout), encoding="utf-8")
@@ -205,16 +228,18 @@ def render_segment(ffmpeg, ffprobe, item, index, total, work, layout=None, freez
     inputs = [*trim, "-i", clip_file]
     if not audio:
         inputs += ["-f", "lavfi", "-t", f"{duration:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
-    hold = freeze["hold"] if at is not None else 0.0
-    total_duration = duration + hold
+    hold = freeze["hold"] if moments else 0.0
+    total_duration = duration + hold * len(moments)
     fade_out = max(0, total_duration - FADE_SECONDS)
     source = f"[0:v]fps={FPS}"
     audio_in = f"[{'0' if audio else '1'}:a]aresample=48000,aformat=channel_layouts=stereo"
     graph = []
-    if at is not None:
-        # One frame repeated: the blurred background and the game stop together, and nothing is skipped.
-        first, repeats = round(at * FPS), round(hold * FPS)
-        source += f",loop=loop={repeats}:size=1:start={first},setpts=N/{FPS}/TB"
+    if moments:
+        # One frame repeated per freeze: the blurred background and the game stop together, and nothing is
+        # skipped. Each loop counts the frames the previous ones added.
+        repeats = round(hold * FPS)
+        firsts = [round(at * FPS) + order * repeats for order, at in enumerate(moments)]
+        source += "".join(f",loop=loop={repeats}:size=1:start={first}" for first in firsts) + f",setpts=N/{FPS}/TB"
         frame_height = (layout.frame_bottom - layout.frame_top) if layout is not None and getattr(layout, "fonts_dir", None) \
             else FRAME_HEIGHT
         crop = getattr(layout, "frame_crop", 0) if layout is not None else 0
@@ -224,18 +249,36 @@ def render_segment(ffmpeg, ffprobe, item, index, total, work, layout=None, freez
         window_w, window_h = WIDTH / zoom, frame_height / zoom
         x = min(max(WIDTH / 2 - window_w / 2, 0), WIDTH - window_w)
         y = min(max(scaled / 2 - window_h / 2, 0), frame_height - window_h)
-        start, end = first / FPS, (first + repeats + 1) / FPS
-        # In RGB the zoomed piece keeps an odd height (TikTok's frame is 1245 px), so the three pieces fit.
-        front += (f",format=rgb24,split=3[f1][f2][f3];[f1]trim=end={start:.4f},setpts=PTS-STARTPTS[p1];"
-                  f"[f2]trim=start={start:.4f}:end={end:.4f},setpts=PTS-STARTPTS,"
-                  f"crop={window_w:.2f}:{window_h:.2f}:{x:.2f}:{y:.2f},scale={WIDTH}:{frame_height}:flags=lanczos,setsar=1[p2];"
-                  f"[f3]trim=start={end:.4f},setpts=PTS-STARTPTS[p3];[p1][p2][p3]concat=n=3:v=1:a=0")
-        # Silence while the game is stopped.
-        graph.append(f"{audio_in},asplit=2[a1][a2]")
-        graph.append(f"[a1]atrim=end={at:.4f},asetpts=PTS-STARTPTS[s1]")
-        graph.append(f"anullsrc=r=48000:cl=stereo,atrim=duration={hold:.4f}[s2]")
-        graph.append(f"[a2]atrim=start={at:.4f},asetpts=PTS-STARTPTS[s3]")
-        graph.append("[s1][s2][s3]concat=n=3:v=0:a=1[audio]")
+        zoomed = (f"crop={window_w:.2f}:{window_h:.2f}:{x:.2f}:{y:.2f},scale={WIDTH}:{frame_height}:flags=lanczos,"
+                  "setsar=1")
+        # Pieces in the output's time: played, frozen and zoomed, played, and so on.
+        cuts = [0.0]
+        for first in firsts:
+            cuts += [first / FPS, (first + repeats + 1) / FPS]
+        count = len(cuts)
+        pieces = []
+        for number in range(count):
+            begin = cuts[number]
+            end = cuts[number + 1] if number + 1 < count else None
+            limits = f"start={begin:.4f}" + (f":end={end:.4f}" if end is not None else "")
+            pieces.append(f"[f{number}]trim={limits},setpts=PTS-STARTPTS{',' + zoomed if number % 2 else ''}[p{number}]")
+        # In RGB the zoomed pieces keep an odd height (TikTok's frame is 1245 px), so the pieces fit.
+        front += (f",format=rgb24,split={count}" + "".join(f"[f{number}]" for number in range(count)) + ";"
+                  + ";".join(pieces) + ";" + "".join(f"[p{number}]" for number in range(count))
+                  + f"concat=n={count}:v=1:a=0")
+        # Silence while the game is stopped, the sound of the clip between the freezes.
+        bounds = [0.0, *moments]
+        graph.append(f"{audio_in},asplit={len(bounds)}" + "".join(f"[a{number}]" for number in range(len(bounds))))
+        joined = []
+        for number, begin in enumerate(bounds):
+            end = bounds[number + 1] if number + 1 < len(bounds) else None
+            limits = f"start={begin:.4f}" + (f":end={end:.4f}" if end is not None else "")
+            graph.append(f"[a{number}]atrim={limits},asetpts=PTS-STARTPTS[s{number}]")
+            joined.append(f"[s{number}]")
+            if end is not None:
+                graph.append(f"anullsrc=r=48000:cl=stereo,atrim=duration={hold:.4f}[q{number}]")
+                joined.append(f"[q{number}]")
+        graph.append("".join(joined) + f"concat=n={len(joined)}:v=0:a=1[audio]")
         audio_in = "[audio]anull"
     graph += [
         f"{source},split=2[bg][fg]",
