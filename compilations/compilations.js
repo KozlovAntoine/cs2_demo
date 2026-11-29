@@ -103,7 +103,7 @@ function renderDraft() {
         const row = document.createElement("li");
         row.style.setProperty("--tint", KIND_COLORS[clip.kind] ?? "");
         row.classList.toggle("is-off", Boolean(item.off));
-        const { toggle, badge, throws } = compilationItemControls(entry, numbers, renderDraft);
+        const { toggle, badge, throws, zone } = compilationItemControls(entry, numbers, renderDraft, state.items);
         const image = document.createElement("img");
         image.alt = "";
         image.loading = "lazy";
@@ -111,7 +111,7 @@ function renderDraft() {
         if (thumbnail && thumbnail !== clip.video) image.src = thumbnail;
         const text = document.createElement("div");
         const title = document.createElement("strong");
-        title.textContent = compilationCallout(clip, match) || "Zone à définir";
+        title.textContent = compilationZone(entry) || "Zone à définir";
         if (badge) title.append(" ", badge);
         const details = document.createElement("small");
         details.textContent = [compilationMapLabel(match.map), KIND_LABELS[clip.kind], compilationPlayers(clip), clip.team]
@@ -121,7 +121,7 @@ function renderDraft() {
         // The utilities' switches sit under the button that plays the clip, not inside it.
         const body = document.createElement("div");
         body.className = "comp-item-body";
-        body.append(open);
+        body.append(open, zone);
         if (throws) body.append(throws);
         const controls = document.createElement("span");
         controls.className = "comp-item-actions";

@@ -30,6 +30,8 @@
 .comp-draft-list li.is-off .comp-item-body { opacity: .45; }
 .comp-draft-list .compilation-item-toggle { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
 .comp-draft-list .compilation-part { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); font-size: .72rem; font-weight: 500; vertical-align: 1px; }
+.comp-draft-list .compilation-zone { display: block; width: calc(100% - 82px); margin: 4px 0 0 82px; padding: 4px 8px; border: 1px solid var(--line, #2a2d33); border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: .78rem; }
+.comp-draft-list .compilation-zone:focus { outline: none; border-color: var(--accent); }
 .comp-draft-list .compilation-throws { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 3px 0 0 82px; color: var(--muted); font-size: .78rem; }
 .comp-draft-list .compilation-throw { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 .comp-draft-list .compilation-throw input { margin: 0; accent-color: var(--accent); }

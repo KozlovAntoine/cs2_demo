@@ -2159,12 +2159,12 @@ function renderCompilation() {
         const row = document.createElement("li");
         row.style.setProperty("--tint", kinds[clip.kind].color);
         row.classList.toggle("is-off", Boolean(item.off));
-        const { toggle, badge, throws } = compilationItemControls(entry, numbers, renderCompilation);
+        const { toggle, badge, throws, zone } = compilationItemControls(entry, numbers, renderCompilation, compilationState.items);
         const open = document.createElement("button");
         open.type = "button";
         open.className = "compilation-clip";
         const title = document.createElement("strong");
-        title.textContent = compilationCallout(clip, match) || "Zone à définir";
+        title.textContent = compilationZone(entry) || "Zone à définir";
         if (badge) title.append(" ", badge);
         const details = document.createElement("small");
         details.textContent = `${mapLabel(match.map)} · ${kinds[clip.kind].label} · ${compilationPlayers(clip)}`;
@@ -2173,7 +2173,7 @@ function renderCompilation() {
         open.addEventListener("click", () => openCompilationClip({ clip, match }));
         const body = document.createElement("span");
         body.className = "compilation-item-body";
-        body.append(open);
+        body.append(open, zone);
         if (throws) body.append(throws);
         const controls = document.createElement("span");
         controls.className = "compilation-item-actions";

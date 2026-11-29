@@ -111,11 +111,11 @@ Après un changement de ces réglages, `recapture_combos.py` réenregistre des c
 python recapture_combos.py "spirit-vs-g2-m1-mirage-sxnta2s_/m1-0010-combo.mp4"
 ```
 
-Dans la liste d’une compilation, chaque élément se déplace avec ↑ ↓, se retire avec ✕, et se désactive avec sa case sans quitter la liste. Un combo ajoute trois éléments :
+Dans la liste d’une compilation, chaque élément se déplace avec ↑ ↓, se retire avec ✕, et se désactive avec sa case sans quitter la liste. Le champ sous son nom remplace la zone écrite dans le titre de la compilation, pour cette liste seulement, et pour toutes les parties du même clip. Vide, il garde la zone de la vidéothèque. Un combo ajoute trois éléments :
 
 - **POV combo**, la vue du lanceur pendant ses lancers ;
 - **Caméra angle**, ou **Vues 3/4** sans angle commun ;
-- **Combo N**, le clip normal de chaque utilitaire, chacun avec sa case (« 1.3 Flash »).
+- **Smokes N · lancers suivis** (**Utilitaires N · lancers suivis** quand le combo mélange les utilitaires), le clip normal de chaque utilitaire, la caméra suivant la grenade en vol, chacun avec sa case (« 1.3 Flash »).
 
 ### Setups de grenades
 

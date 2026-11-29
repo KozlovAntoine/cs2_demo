@@ -131,6 +131,9 @@ def title_card(item, index, total, duration):
         if isinstance(tick, (int, float)) and isinstance(start, (int, float)) and 0 <= (tick - start) / TICK_RATE < duration:
             launches.append((tick - start) / TICK_RATE)
     card["launches"] = sorted(launches) or ([card["launch"]] if card["launch"] is not None else [])
+    if clip.get("freeze") is False:
+        # A combo's landing camera does not show the thrower: nothing to stop on.
+        card["launches"], card["launch"] = [], None
     for pov in clip_povs(clip):
         # A team setup's victim view is an enemy POV from its first frame.
         if not isinstance(pov.get("offset"), (int, float)) or not 0 <= pov["offset"] < duration:

@@ -130,7 +130,9 @@ def view_clip(combo):
     first = min(cameras, key=lambda camera: camera["startTick"])
     activation = min(throw["activationTick"] for throw in combo["throws"])
     return {key: combo.get(key) for key in ("kind", "player", "team", "side", "round", "throws", "combo")} | {
-        "startTick": first["startTick"], "activationTick": activation, "lineup": {"controls": {}}}
+        "startTick": first["startTick"], "activationTick": activation, "lineup": {"controls": {}},
+        # A fixed camera far from the thrower: no freeze, even when a later throw leaves while it films.
+        "freeze": False}
 
 
 def setup_throw_clip(setup, index):

@@ -31,6 +31,7 @@ function readCompilationItems(saved) {
             .map((item) => ({
                 id: item.id, part: item.part, ...(item.off === true ? { off: true } : {}),
                 ...(Array.isArray(item.skip) ? { skip: item.skip.filter(Number.isInteger) } : {}),
+                ...(typeof item.zone === "string" && item.zone.trim() ? { zone: item.zone.trim().slice(0, COMPILATION_ZONE_MAX) } : {}),
             }));
     }
     // Selections saved before the items: a list of whole clips.
@@ -65,6 +66,13 @@ function compilationClipId(clip) {
 function compilationMapLabel(name) {
     const title = name.replace(/^(de|cs|ar)_/, "").replaceAll("_", " ");
     return title.charAt(0).toUpperCase() + title.slice(1);
+}
+
+// The zone written in a compilation's titles, typed over the callout for this list only.
+const COMPILATION_ZONE_MAX = 40;
+
+function compilationZone({ item, clip, match }) {
+    return item.zone || compilationCallout(clip, match);
 }
 
 function compilationCallout(clip, match) {
@@ -203,14 +211,40 @@ function compilationPartLabel({ item, clip }, numbers) {
     if (isTeamSetup(clip)) return item.part === "victim" ? `POV victime ${number}` : `Grenades ${number}`;
     if (item.part === "pov") return number ? `POV combo ${number}` : "POV";
     if (item.part === "view") return `${clip.combo?.mode === "shared" ? "Caméra angle" : "Vues 3/4"} ${number}`;
-    if (item.part === "throws") return `Combo ${number}`;
+    if (item.part === "throws") {
+        // Each utility as a normal clip, the camera following it: "Smokes 1 · lancers suivis".
+        const smokes = clip.throws.every((throw_) => throw_.kind === "smoke");
+        return `${smokes ? "Smokes" : "Utilitaires"} ${number} · lancers suivis`;
+    }
     return "";
 }
 
-// What a list row adds for its item: the on/off switch, the part's badge and, for a combo's utilities, one switch
-// per utility.
-function compilationItemControls(entry, numbers, onChange) {
-    const { item, clip } = entry;
+// What a list row adds for its item: the on/off switch, the part's badge, the zone field and, for a combo's
+// utilities, one switch per utility. A zone typed on one item goes to every item of the same clip in items.
+function compilationItemControls(entry, numbers, onChange, items = [entry.item]) {
+    const { item, clip, match } = entry;
+    const zone = document.createElement("input");
+    zone.type = "text";
+    zone.className = "compilation-zone";
+    zone.maxLength = COMPILATION_ZONE_MAX;
+    zone.value = item.zone ?? "";
+    zone.placeholder = compilationCallout(clip, match) || "Zone à définir";
+    zone.title = "Zone écrite dans le titre de la compilation · vide pour garder celle de la vidéothèque";
+    zone.setAttribute("aria-label", "Zone dans la compilation");
+    zone.addEventListener("click", (event) => event.stopPropagation());
+    zone.addEventListener("keydown", (event) => {
+        event.stopPropagation();
+        if (event.key === "Enter") zone.blur();
+    });
+    zone.addEventListener("change", () => {
+        const value = zone.value.trim().slice(0, COMPILATION_ZONE_MAX);
+        for (const other of items) {
+            if (other.id !== item.id) continue;
+            if (value) other.zone = value;
+            else delete other.zone;
+        }
+        onChange();
+    });
     const toggle = document.createElement("input");
     toggle.type = "checkbox";
     toggle.className = "compilation-item-toggle";
@@ -256,7 +290,7 @@ function compilationItemControls(entry, numbers, onChange) {
             throws.append(option);
         });
     }
-    return { toggle, badge, throws };
+    return { toggle, badge, throws, zone };
 }
 
 /* ---------- Library tags shared by both pages: duplicates, potential favorites, compilation picks ---------- */
@@ -336,7 +370,7 @@ function compilationDescription(entries) {
     const maps = [...new Set(entries.map(({ match }) => compilationMapLabel(match.map)))];
     const kindKeys = [...new Set(entries.map(({ clip }) => isTeamSetup(clip) ? "setup" : clip.kind))]
         .filter((kind) => COMPILATION_KIND_WORDS[kind]);
-    const callouts = [...new Set(entries.map(({ clip, match }) => compilationCallout(clip, match)).filter(Boolean))];
+    const callouts = [...new Set(entries.map(compilationZone).filter(Boolean))];
     const single = entries.length === 1;
     const what = kindKeys.length === 1 ? COMPILATION_KIND_WORDS[kindKeys[0]][single ? 0 : 1] : (single ? "lineup" : "lineups");
     const zone = callouts.length && callouts.length <= 2 ? ` for ${joinWords(callouts)}` : "";
@@ -372,7 +406,7 @@ function compilationRequest(entries, description, recapture = true) {
     return {
         recapture,
         clips: activeCompilationEntries(entries).map(({ item, clip, match }) => ({
-            exportId: clip.exportId, file: clip.file, part: item.part, title: compilationCallout(clip, match),
+            exportId: clip.exportId, file: clip.file, part: item.part, title: compilationZone({ item, clip, match }),
             ...(item.skip?.length ? { skip: item.skip } : {}),
         })),
         description: description.trim(),
