@@ -23,7 +23,9 @@ from enemy_pov import clip_povs
 from job_log import current_job_log
 from replay_library import list_replays, saved_demo
 from utility_combos import detect_combos, is_combo, is_team_setup, same_combo
-from utility_video import analyze_demo, clip_videos, create_video_job, describe_archive, load_demos, record_video, reserve_export
+from capture_progress import CaptureProgress
+from utility_video import (analyze_demo, clip_videos, create_video_job, describe_archive, load_demos, record_video,
+                           reserve_export, sequence_parts)
 
 
 HQ_FOLDER = "hq"
@@ -186,8 +188,9 @@ def combo_capture(entry, throws, tick_rate):
             "startTick": parts[0]["startTick"], "endTick": parts[-1]["endTick"]}
 
 
-def capture_group(output, installation, entries, sources, report):
-    """Analyses one demo, finds each clip's throw (or combo) again, then captures them in one CS2 session."""
+def capture_group(output, installation, entries, sources, report, on_capture=None):
+    """Analyses one demo, finds each clip's throw (or combo) again, then captures them in one CS2 session.
+    on_capture(CaptureProgress) is called as CS2 starts, to follow its sequences."""
     log = current_job_log()
     for source in sources:
         job_checkpoint()
@@ -216,7 +219,12 @@ def capture_group(output, installation, entries, sources, report):
             # The demo's source, from its throws: a combo saved before it was kept may lack it.
             analysis_source = next((throw["analysisSource"] for throw in throws if "analysisSource" in throw), None)
             source_options = {"source": analysis_source} if analysis_source else {}
-            record_video(installation, demo, config, lambda: None, **source_options)
+            sequences = len(sequence_parts(clips))
+
+            def before_capture():
+                if on_capture is not None:
+                    on_capture(CaptureProgress(demo, render_folder, sequences))
+            record_video(installation, demo, config, before_capture, **source_options)
             done = []
             videos = clip_videos(render_folder, clips)
             for number, (entry, throw) in enumerate(pairs, 1):
@@ -234,9 +242,9 @@ def capture_group(output, installation, entries, sources, report):
     return [], 0
 
 
-def prepare_hq_clips(output, installation, references, report):
-    """Makes sure each referenced clip (or combo part, reference["part"]) has a 1080p capture.
-    Returns {(exportId, file, part): {"file", "povs"}}."""
+def prepare_hq_clips(output, installation, references, report, on_capture=None):
+    """Makes sure each referenced clip (or combo part, reference["part"]) has a 1080p capture. on_capture follows
+    each CS2 session (capture_group). Returns {(exportId, file, part): {"file", "povs"}}."""
     output = output.resolve()
     ready, todo = {}, []
     for reference in references:
@@ -269,7 +277,7 @@ def prepare_hq_clips(output, installation, references, report):
             report("Réenregistrement", f"Démo {number}/{len(plans)} · {len(entries)} "
                    f"{'clip' if len(entries) == 1 else 'clips'} à réenregistrer")
             try:
-                done, found = capture_group(output, installation, entries, sources, report)
+                done, found = capture_group(output, installation, entries, sources, report, on_capture)
             except JobCancelled:
                 raise
             except (OSError, ValueError, subprocess.SubprocessError) as error:

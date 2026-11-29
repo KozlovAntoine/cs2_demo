@@ -177,7 +177,7 @@
             <label for="compilation-prefill-count">Meilleurs scores</label>
             <input id="compilation-prefill-count" type="number" min="1" max="30" step="1" value="5">
             <button id="compilation-prefill" class="zone-button" type="button">Ajouter depuis cette carte</button>
-            <button id="compilation-analyze" class="zone-button" type="button" title="Relit les démos des clips de la liste : fait apparaître la POV de chaque clip et les combos dont il fait partie">Analyser</button>
+            <button id="compilation-analyze" class="zone-button" type="button" title="Relit les démos des clips de la liste : ajoute, désactivés, la POV du lanceur de chaque clip et les combos dont il fait partie">Analyser</button>
             <button id="compilation-clear" class="zone-button" type="button">Vider</button>
           </div>
           <ol id="compilation-list" class="compilation-list" aria-label="Clips de la compilation"></ol>
@@ -200,6 +200,7 @@
             <button id="compilation-folder" class="zone-button" type="button" hidden>Ouvrir le dossier</button>
             <button id="compilation-history" class="zone-button" type="button" hidden>Toutes les compilations →</button>
           </div>
+          <div id="compilation-progress" class="compilation-progress" hidden></div>
           <p id="compilation-status" class="compilation-status" role="status"></p>
           <div id="compilation-missing" class="missing-demos" hidden></div>
         </section>

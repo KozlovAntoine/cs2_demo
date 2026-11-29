@@ -21,9 +21,10 @@ const COMPILATION_KIND_WORDS = {
 // - "view": a combo's camera angle (or its 3/4 views);
 // - "throws": a combo's utilities, each as a normal clip; "skip" lists the ones switched off. For a team setup, its
 //   throwers: each one's view, the last grenade followed in flight;
-// - "victim": a team setup's victim view, to place anywhere in the list.
+// - "victim": a team setup's victim view, to place anywhere in the list;
+// - "enemy": a throw's enemy POV, found by "Analyser" ("enemies" names them); with it, the throw's clip stops before.
 // Any item can be switched off ("off") without leaving the list.
-const COMPILATION_PARTS = ["clip", "pov", "view", "throws", "victim"];
+const COMPILATION_PARTS = ["clip", "pov", "view", "throws", "victim", "enemy"];
 
 function readCompilationItems(saved) {
     if (Array.isArray(saved.items)) {
@@ -32,6 +33,7 @@ function readCompilationItems(saved) {
                 id: item.id, part: item.part, ...(item.off === true ? { off: true } : {}),
                 ...(Array.isArray(item.skip) ? { skip: item.skip.filter(Number.isInteger) } : {}),
                 ...(typeof item.zone === "string" && item.zone.trim() ? { zone: item.zone.trim().slice(0, COMPILATION_ZONE_MAX) } : {}),
+                ...(typeof item.enemies === "string" ? { enemies: item.enemies } : {}),
             }));
     }
     // Selections saved before the items: a list of whole clips.
@@ -98,7 +100,7 @@ function compilationPlayers(clip) {
 // The parts a library clip can show in the list.
 function compilationPartsOf(clip) {
     if (isTeamSetup(clip)) return ["throws", "victim"];
-    return isComboClip(clip) ? ["pov", "view", "throws"] : ["clip", "pov"];
+    return isComboClip(clip) ? ["pov", "view", "throws"] : ["clip", "pov", "enemy"];
 }
 
 // The items still present in the library, in the saved order: [{ item, clip, match }].
@@ -127,7 +129,7 @@ function pruneCompilationItems(state, entries) {
 
 function hasCompilationClip(state, clip) {
     const id = compilationClipId(clip);
-    return state.items.some((item) => item.id === id && item.part !== "pov") || (isComboClip(clip)
+    return state.items.some((item) => item.id === id && !["pov", "enemy"].includes(item.part)) || (isComboClip(clip)
         && state.items.some((item) => item.id === id));
 }
 
@@ -143,7 +145,7 @@ function toggleCompilationItems(state, clip) {
     const id = compilationClipId(clip);
     if (!id) return;
     if (hasCompilationClip(state, clip)) {
-        state.items = state.items.filter((item) => item.id !== id || (!isComboClip(clip) && item.part === "pov"));
+        state.items = state.items.filter((item) => item.id !== id || (!isComboClip(clip) && ["pov", "enemy"].includes(item.part)));
     } else {
         state.items.push(...compilationItemsFor(clip));
     }
@@ -159,8 +161,11 @@ function toggleCompilationPov(state, clip) {
         return;
     }
     const after = state.items.findIndex((item) => item.id === id && item.part === "clip");
-    if (after >= 0) state.items.splice(after + 1, 0, { id, part: "pov" });
-    else state.items.push({ id, part: "pov" });
+    // The POV keeps the zone typed on its clip.
+    const zone = state.items.find((item) => item.id === id && item.zone)?.zone;
+    const pov = { id, part: "pov", ...(zone ? { zone } : {}) };
+    if (after >= 0) state.items.splice(after + 1, 0, pov);
+    else state.items.push(pov);
 }
 
 function hasCompilationPov(state, clip) {
@@ -209,7 +214,8 @@ const COMPILATION_THROW_LABELS = { smoke: "Smoke", flash: "Flash", molo: "Moloto
 function compilationPartLabel({ item, clip }, numbers) {
     const number = numbers.get(item.id);
     if (isTeamSetup(clip)) return item.part === "victim" ? `POV victime ${number}` : `Grenades ${number}`;
-    if (item.part === "pov") return number ? `POV combo ${number}` : "POV";
+    if (item.part === "pov") return number ? `POV combo ${number}` : "POV lanceur";
+    if (item.part === "enemy") return item.enemies ? `POV ennemie · ${item.enemies}` : "POV ennemie";
     if (item.part === "view") return `${clip.combo?.mode === "shared" ? "Caméra angle" : "Vues 3/4"} ${number}`;
     if (item.part === "throws") {
         // Each utility as a normal clip, the camera following it: "Smokes 1 · lancers suivis".
@@ -426,9 +432,13 @@ function compilationAnalysisRequest(entries) {
     };
 }
 
-// After the analysis: each throw gets its POV (switched off) and the combos it belongs to, just after it. The parts
+// After the analysis: each throw gets its POV, its enemy POV when an enemy is seen or hit, and the combos it belongs
+// to, just after it, all switched off, with the zone typed on the throw. The parts
 // a combo does not have (a setup has no camera angle) leave the list with the next render.
-function applyCompilationAnalysis(state, links) {
+function applyCompilationAnalysis(state, analysis) {
+    // Older jobs answered with the combos only.
+    const links = analysis?.combos ?? analysis;
+    const enemies = analysis?.enemy ?? {};
     const items = [];
     const present = new Set(state.items.map((item) => `${item.id}#${item.part}`));
     const add = (item) => {
@@ -440,9 +450,15 @@ function applyCompilationAnalysis(state, links) {
     for (const item of state.items) {
         items.push(item);
         if (item.part !== "clip") continue;
-        add({ id: item.id, part: "pov", off: true });
+        const zone = item.zone ? { zone: item.zone } : {};
+        add({ id: item.id, part: "pov", off: true, ...zone });
+        const seen = enemies[item.id] ?? [];
+        if (seen.length) {
+            const names = [...new Set(seen.map((enemy) => enemy.player).filter(Boolean))].join(", ");
+            add({ id: item.id, part: "enemy", off: true, ...zone, ...(names ? { enemies: names } : {}) });
+        }
         for (const combo of links?.[item.id] ?? []) {
-            for (const part of ["pov", "view", "throws", "victim"]) add({ id: combo, part });
+            for (const part of ["pov", "view", "throws", "victim"]) add({ id: combo, part, off: true, ...zone });
         }
     }
     state.items = items;
@@ -469,6 +485,37 @@ function takeCompilationAnalysis(job, state) {
     applyCompilationAnalysis(state, job.analysis);
     saveCompilationState(state);
     return true;
+}
+
+// "1 min 05 s".
+function compilationDuration(seconds) {
+    const minutes = Math.floor(seconds / 60);
+    const rest = Math.round(seconds % 60);
+    return minutes ? `${minutes} min ${String(rest).padStart(2, "0")} s` : `${rest} s`;
+}
+
+// A running compilation: a bar with its percentage, the stage and what it is doing, the time spent and left.
+// Hidden when progress is missing.
+function renderCompilationProgress(container, progress) {
+    container.hidden = !progress;
+    if (!progress) return;
+    if (!container.firstChild) {
+        container.innerHTML = '<div class="compilation-progress-head"><strong></strong><span></span></div>'
+            + '<div class="compilation-progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span></span></div>'
+            + '<p class="compilation-progress-step"></p><p class="compilation-progress-time"></p>';
+    }
+    const percent = Math.round(Math.max(0, Math.min(1, progress.value ?? 0)) * 100);
+    container.querySelector(".compilation-progress-head strong").textContent = progress.title || "Compilation en cours…";
+    container.querySelector(".compilation-progress-head span").textContent = `${percent} %`;
+    const bar = container.querySelector(".compilation-progress-bar");
+    bar.setAttribute("aria-valuenow", String(percent));
+    bar.querySelector("span").style.width = `${percent}%`;
+    container.querySelector(".compilation-progress-step").textContent = [progress.stage, progress.step].filter(Boolean).join(" · ");
+    const remaining = Number.isFinite(progress.remaining)
+        ? `environ ${compilationDuration(progress.remaining)} restantes${progress.lastStage ? "" : " pour cette étape"}`
+        : "temps restant en cours d’estimation";
+    container.querySelector(".compilation-progress-time").textContent =
+        `${compilationDuration(progress.elapsed ?? 0)} écoulées · ${remaining}`;
 }
 
 // Matches whose demo is gone: what to look for on HLTV before importing them again.

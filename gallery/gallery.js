@@ -2223,8 +2223,9 @@ function showCompilationJob(state) {
     byId("compilation-folder").dataset.file = state?.file ?? "";
     renderMissingDemos(byId("compilation-missing"), state?.missingDemos,
         window.parent?.utilityNavigation?.openImport ? () => window.parent.utilityNavigation.openImport("clips") : null);
+    renderCompilationProgress(byId("compilation-progress"), state?.running ? state.progress : null);
     byId("compilation-status").textContent = state?.error ? state.error
-        : state?.running ? state.phase || "Compilation en cours…"
+        : state?.running ? (state.progress ? "" : state.phase || "Compilation en cours…")
         : state?.file ? `Terminé · ${state.file}`
         : state?.busy ? "Un autre traitement est en cours." : "";
     renderCompilation();

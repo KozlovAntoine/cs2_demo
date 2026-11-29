@@ -25,7 +25,7 @@
       <div class="comp-section-bar">
         <h2 id="comp-draft-title">Nouvelle compilation</h2>
         <span id="comp-draft-count" class="comp-muted"></span>
-        <button id="comp-analyze" class="zone-button comp-small" type="button" title="Relit les démos des clips de la liste : fait apparaître la POV de chaque clip et les combos dont il fait partie (lance CS2 pour les combos pas encore enregistrés)">Analyser</button>
+        <button id="comp-analyze" class="zone-button comp-small" type="button" title="Relit les démos des clips de la liste : ajoute, désactivés, la POV du lanceur de chaque clip et les combos dont il fait partie (lance CS2 pour les combos pas encore enregistrés)">Analyser</button>
         <button id="comp-clear" class="zone-button comp-small" type="button">Vider</button>
       </div>
       <p id="comp-draft-empty" class="comp-empty">Aucun clip sélectionné. Dans la vidéothèque, active « Compilation 9:16 »
@@ -49,6 +49,7 @@
           <div class="comp-actions">
             <button id="comp-start" class="primary-button comp-start" type="button">Générer la compilation</button>
           </div>
+          <div id="comp-progress" class="compilation-progress" hidden></div>
           <p id="comp-status" class="comp-status" role="status"></p>
           <div id="comp-missing" class="missing-demos" hidden></div>
         </div>

@@ -35,8 +35,9 @@ from compilation_library import (
 import youtube_publish
 from explorer_window import show_in_explorer
 from combo_analysis import analyze_combos
-from compilation_capture import MissingDemos, prepare_hq_clips
-from compilation_items import expand, hq_references, read_entries, render_items
+from compilation_capture import MissingDemos, prepare_hq_clips, read_hq
+from compilation_items import expand, history_segments, hq_references, read_entries, render_items
+from compilation_progress import CompilationProgress
 from compilation_video import (COMPILATION_FOLDER, DESCRIPTION_MAX, MAX_CLIPS, compilation_base, compilation_versions,
                                generate_compilation, render_platform_versions)
 from portrait_video import existing_portrait, generate_portrait, portrait_folder
@@ -436,6 +437,7 @@ class App:
                     "file": self.job.get("file") if mine and self.job["state"] == "complete" else None,
                     "analysis": self.job.get("analysis") if mine and self.job["state"] == "complete" else None,
                     "jobId": self.job.get("id") if mine else None,
+                    "progress": self.compilation_progress() if running else None,
                     "missingDemos": self.job.get("missingDemos") if mine else None}
 
     def start_compilation(self, data):
@@ -453,11 +455,13 @@ class App:
             recapture = data.get("recapture", True) is not False
 
             def render_compilation(report):
+                report = self.tracked(report, segments, recapture)
                 if recapture:
                     # Clips and combo parts are captured again in 1080p, the throws with the enemy POV; captures
                     # already made are reused.
                     try:
-                        prepare_hq_clips(self.output, find_csdm(self.csdm), hq_references(segments), report)
+                        prepare_hq_clips(self.output, find_csdm(self.csdm), hq_references(segments), report,
+                                         report.on_capture)
                     except MissingDemos as error:
                         with self.lock:
                             self.job["missingDemos"] = error.missing
@@ -471,6 +475,28 @@ class App:
             return self.start_job(render_compilation, log_kind="compilation", controllable=True,
                                   description=f"Compilation 9:16 · {len(segments)} segments · réenregistrement {'oui' if recapture else 'non'}",
                                   compilation=True)
+
+    def tracked(self, report, segments, recapture):
+        """report, also following the compilation's progress in the job (CompilationProgress)."""
+        captures = sum(read_hq(self.output, reference["exportId"], reference["file"], reference["part"]) is None
+                       for reference in hq_references(segments)) if recapture else 0
+        progress = CompilationProgress(len(segments), captures)
+        with self.lock:
+            # Kept apart from the job, which is sent as JSON.
+            self.compilation_tracker = progress
+
+        def follow(phase, message):
+            with self.lock:
+                progress.update(phase, message)
+            report(phase, message)
+        # CS2's sequences, while it records for this compilation.
+        follow.on_capture = progress.capturing
+        return follow
+
+    def compilation_progress(self):
+        """The running compilation's progress, read again at each request: CS2 reports through its logs."""
+        progress = getattr(self, "compilation_tracker", None)
+        return progress.snapshot() if progress is not None else None
 
     def start_combo_analysis(self, data):
         """Looks for the combos of the clips of a compilation list, importing their demos again when needed."""
@@ -507,9 +533,13 @@ class App:
             video = compilation_video(self.output, data.get("file"))
 
             def render(report):
+                segments = history_segments(self.output, json.loads(compilation_base(video).with_suffix(".json")
+                                                                    .read_text(encoding="utf-8")))
+                report = self.tracked(report, segments, True)
                 # Clips without an up-to-date 1080p capture are captured again with CS2, as for a new compilation.
                 try:
-                    render_platform_versions(self.output, video, report, installation=find_csdm(self.csdm))
+                    render_platform_versions(self.output, video, report, installation=find_csdm(self.csdm),
+                                             on_capture=report.on_capture)
                 except MissingDemos as error:
                     with self.lock:
                         self.job["missingDemos"] = error.missing

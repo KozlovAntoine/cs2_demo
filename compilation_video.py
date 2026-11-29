@@ -139,7 +139,8 @@ def title_card(item, index, total, duration):
         if not isinstance(pov.get("offset"), (int, float)) or not 0 <= pov["offset"] < duration:
             continue
         value = pov.get("value") or 0
-        effect = {"blind": f"BLINDED {value:.1f}S", "damage": f"-{value} HP", "inside": "IN THE SMOKE"}.get(
+        effect = {"blind": f"BLINDED {value:.1f}S", "damage": f"-{value} HP", "inside": "IN THE SMOKE",
+                  "watching": "WATCHING THE SMOKE"}.get(
             pov.get("effect"))
         if pov.get("killed"):
             effect = f"{effect} · KILLED" if effect else "KILLED"
@@ -366,7 +367,7 @@ def compilation_items(output, meta, report=None):
     return items
 
 
-def render_platform_versions(output, video, report, platforms=None, installation=None):
+def render_platform_versions(output, video, report, platforms=None, installation=None, on_capture=None):
     """One video per platform next to a compilation's video, named after it with the platform:
     "<compilation> TikTok.mp4". With a CS Demo Manager installation, clips whose 1080p capture is missing or
     outdated are captured again first. Returns the new files."""
@@ -378,7 +379,7 @@ def render_platform_versions(output, video, report, platforms=None, installation
     if installation is not None:
         from compilation_capture import prepare_hq_clips
         from compilation_items import history_segments, hq_references
-        prepare_hq_clips(output, installation, hq_references(history_segments(output, meta)), report)
+        prepare_hq_clips(output, installation, hq_references(history_segments(output, meta)), report, on_capture)
     items = compilation_items(output, meta, report)
     from clip_details import fill_details
     fill_details(output, items, report)

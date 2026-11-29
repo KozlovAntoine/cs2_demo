@@ -241,8 +241,9 @@ function showJob(job) {
     }
     const start = byId("comp-start");
     start.dataset.busy = String(Boolean(job?.busy));
+    renderCompilationProgress(byId("comp-progress"), job?.running ? job.progress : null);
     if (job?.error) showStatus(job.error, true);
-    else if (job?.running) showStatus(job.phase || "Compilation en cours…");
+    else if (job?.running) showStatus(job.progress ? "" : job.phase || "Compilation en cours…");
     else if (job?.busy) showStatus("Un autre traitement est en cours (import ou rendu).");
     else if (job?.file) showStatus(`Terminé · ${job.file}`);
     else showStatus("");

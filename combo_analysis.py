@@ -1,9 +1,12 @@
-"""The "Analyser" button of a compilation: which combos the clips of its list belong to.
+"""The "Analyser" button of a compilation: which combos the clips of its list belong to, and their enemy POV.
 
 Clips imported before combos existed come from demos whose combos were never looked for. Each such demo is found
 again (stored copy, archive or .dem) and imported once more for its combos only: CS2 captures every combo found,
 like an import does, and the demo is marked as searched. Then every clip is linked to the library combos that
 contain its throw.
+
+The enemy POV of a clip is the one its 1080p capture shows (compilation_capture.py): read from that capture when
+it exists, otherwise found by analysing the demo again, without CS2, and kept in exports/.enemy-povs.json.
 """
 
 import argparse
@@ -16,12 +19,16 @@ from datetime import datetime
 from pathlib import Path
 
 from clip_library import published_catalogues
-from compilation_capture import MissingDemos, demo_sources, library_entry, match_info
+from compilation_capture import MissingDemos, demo_sources, library_entry, match_info, read_hq, same_throw, stage_demo
+from enemy_pov import clip_povs
 from replay_library import list_replays
 from utility_combos import COMBO_KIND, LAUNCH_TOLERANCE, is_combo
 
 
 SEARCHED_FILE = ".combos-searched.json"
+ENEMY_FILE = ".enemy-povs.json"
+# 1: the enemy POV rules of enemy_pov.py with the 1080p captures' HQ_VERSION 5.
+ENEMY_VERSION = 1
 # 2: the team grenade setups are looked for with the combos. A demo searched with older rules is searched again.
 SEARCH_VERSION = 2
 
@@ -105,8 +112,59 @@ def import_combos(output, installation, match, source, report):
     # The import marks the demo as searched once its combos are saved: a failed capture is tried again later.
 
 
+def enemy_summary(povs):
+    """What a list shows of a clip's enemy POV: each enemy's name, effect and kill."""
+    return [{key: pov.get(key) for key in ("player", "effect", "value", "killed")} for pov in povs]
+
+
+def enemy_povs(output, installation, groups, report):
+    """{clip id: enemy POV summaries} for the clips of groups (analyze_combos), [] for a clip without one."""
+    path = output / ENEMY_FILE
+    try:
+        cache = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        cache = {}
+    if not isinstance(cache, dict) or cache.get("version") != ENEMY_VERSION:
+        cache = {"version": ENEMY_VERSION, "clips": {}}
+    known, found = cache["clips"], {}
+    replays = list_replays(output)
+    todo = []
+    for group in groups.values():
+        pending = []
+        for clip_id, clip in group["clips"]:
+            export_id, filename = clip_id.split("/", 1)
+            if hq := read_hq(output, export_id, filename):
+                found[clip_id] = enemy_summary(hq["povs"])
+            elif clip_id in known:
+                found[clip_id] = known[clip_id]
+            else:
+                pending.append((clip_id, clip))
+        if pending:
+            todo.append((group, pending))
+    for number, (group, pending) in enumerate(todo, 1):
+        demo_name = group["match"].get("demo")
+        sources = demo_sources(output, group["catalogue"], group["match"], replays)
+        if not sources:
+            report("Analyse", f"{demo_name} · démo introuvable, POV ennemie inconnue.")
+            continue
+        report("Analyse", f"Démo {number}/{len(todo)} · {demo_name} · recherche des POV ennemies")
+        with tempfile.TemporaryDirectory(prefix=".enemy-search-", dir=output) as directory:
+            work = Path(directory)
+            demo = stage_demo(sources[0], work)
+            from utility_video import analyze_demo
+            _, _, throws, _ = analyze_demo(installation, demo, "all", work, enemy_pov=True)
+        for clip_id, clip in pending:
+            throw = next((item for item in throws if same_throw(clip, item)), None)
+            found[clip_id] = known[clip_id] = enemy_summary(clip_povs(throw)) if throw else []
+    temporary = path.with_name(f".{path.name}.tmp")
+    temporary.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+    temporary.replace(path)
+    return found
+
+
 def analyze_combos(output, installation, references, report):
-    """{clip id: [combo ids]} for the referenced library clips, after looking for the combos of their demos."""
+    """{"combos": {clip id: [combo ids]}, "enemy": {clip id: enemy POV summaries}} for the referenced library
+    clips, after looking for the combos of their demos."""
     output = Path(output).resolve()
     groups = {}
     for reference in references:
@@ -139,9 +197,12 @@ def analyze_combos(output, installation, references, report):
         for clip_id, clip in group["clips"]:
             links[clip_id] = [combo_id for combo_map, combo_demo, combo_id, combo in combos
                               if combo_map == map_name and combo_demo == demo and contains(combo, clip)]
+    enemies = enemy_povs(output, installation, groups, report)
     found = sum(bool(value) for value in links.values())
-    report("Analyse terminée", f"{found}/{len(links)} {'clip fait' if len(links) == 1 else 'clips font'} partie d’un combo.")
-    return links
+    seen = sum(bool(value) for value in enemies.values())
+    report("Analyse terminée", f"{found}/{len(links)} {'clip fait' if len(links) == 1 else 'clips font'} partie d’un combo"
+           f" · POV ennemie pour {seen}/{len(links)}.")
+    return {"combos": links, "enemy": enemies}
 
 
 def library_demos(output):
