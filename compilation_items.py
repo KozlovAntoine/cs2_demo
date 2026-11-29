@@ -4,7 +4,9 @@ An entry of the list is a library clip and one of its parts:
 - "clip": a throw's whole clip;
 - "pov": the thrower's view only: a throw's clip up to just after the release, or a combo's view while throwing;
 - "view": a combo's landing camera (the shared angle, or its 3/4 views one after the other);
-- "throws": a combo's utilities, each as the clip of a normal throw; "skip" lists the ones switched off.
+- "throws": a combo's utilities, each as the clip of a normal throw; "skip" lists the ones switched off. For a
+  team setup, its throwers' parts: each one's view, the last grenade followed in flight;
+- "victim": a team setup's victim view.
 Every entry becomes one or more segments, each rendered with its own titles. A segment's video is its 1080p
 capture when it exists (compilation_capture.py), or the library video, cut to the part.
 """
@@ -12,12 +14,14 @@ capture when it exists (compilation_capture.py), or the library video, cut to th
 from clip_library import find_library_clip, published_catalogues, published_clips
 from compilation_capture import read_hq, same_throw
 from throw_inputs import HELD_TAIL_SECONDS
-from utility_combos import is_combo, part_offsets
+from utility_combos import is_combo, is_team_setup, part_offsets, team_part_index
 
 
-PARTS = ("clip", "pov", "view", "throws")
+PARTS = ("clip", "pov", "view", "throws", "victim")
 TICK_RATE = 64
 TITLE_LENGTH = 40
+# The band of every part of a team setup: "DUST2 · GRENADES".
+SETUP_BAND = "GRENADES"
 
 
 def read_entries(raw):
@@ -53,6 +57,11 @@ def expand(output, entries):
         base = {"exportId": entry["exportId"], "file": entry["file"], "title": entry["title"], "clip": clip,
                 "map": map_name, "libraryFile": clip_file}
         combo = is_combo(clip)
+        if is_team_setup(clip):
+            segments += setup_segments(base, clip, entry)
+            continue
+        if entry["part"] == "victim":
+            raise ValueError("La POV victime ne concerne que les setups de grenades.")
         if entry["part"] == "throws":
             if not combo:
                 raise ValueError("Les utilitaires ne concernent que les combos.")
@@ -72,9 +81,28 @@ def expand(output, entries):
     return segments
 
 
+def setup_segments(base, setup, entry):
+    """The segments of an entry of a team setup: its throwers' parts, its victim's view, or both for the whole clip."""
+    part, count = entry["part"], len(setup["throws"])
+    if part in ("pov", "view"):
+        raise ValueError("Un setup de grenades n’a ni POV combo ni caméra angle.")
+    if part == "throw":
+        if not 0 <= entry["throw"] < count:
+            raise ValueError("Grenade du setup introuvable.")
+        return [{**base, "part": "throw", "throw": entry["throw"]}]
+    segments = []
+    if part in ("clip", "throws"):
+        skip = entry["skip"] if part == "throws" else []
+        segments += [{**base, "part": "throw", "throw": index} for index in range(count) if index not in skip]
+    if part in ("clip", "victim"):
+        segments.append({**base, "part": "victim"})
+    return segments
+
+
 def capture_key(segment):
-    """What has to be captured in 1080p for a segment: a throw's clip serves both its whole clip and its POV."""
-    if not is_combo(segment["clip"]):
+    """What has to be captured in 1080p for a segment: a throw's clip serves both its whole clip and its POV, a team
+    setup's capture all of its parts."""
+    if not is_combo(segment["clip"]) or is_team_setup(segment["clip"]):
         return "clip"
     return f"throw-{segment['throw']}" if segment["part"] == "throw" else segment["part"]
 
@@ -105,6 +133,27 @@ def view_clip(combo):
         "startTick": first["startTick"], "activationTick": activation, "lineup": {"controls": {}}}
 
 
+def setup_throw_clip(setup, index):
+    """The titles' clip of a thrower's part of a team setup: their name, team and keys, the band of the setup."""
+    throw = setup["throws"][index]
+    part = setup["combo"]["parts"][team_part_index(setup, index)]
+    return {"round": setup.get("round"), "side": setup.get("side"), "band": SETUP_BAND} | {
+        key: throw[key] for key in ("kind", "player", "team", "launch", "impact", "launchTick", "activationTick",
+                                    "estimated", "lineup") if key in throw} | {
+        "startTick": part["startTick"], "endTick": part["endTick"]}
+
+
+def victim_clip(setup):
+    """The titles' clip of a team setup's victim view: no thrower, the enemy badge from the first frame."""
+    part = setup["combo"]["parts"][team_part_index(setup)]
+    victim = setup["combo"]["victim"]
+    return {"kind": setup["throws"][0]["kind"], "band": SETUP_BAND, "round": setup.get("round"),
+            "side": setup.get("side"), "startTick": part["startTick"], "endTick": part["endTick"],
+            "activationTick": min(throw["activationTick"] for throw in setup["throws"]), "lineup": {"controls": {}},
+            "povs": [{"player": victim["player"], "offset": 0.0, "effect": "damage", "value": victim["damage"],
+                      "killed": victim["killed"]}]}
+
+
 def library_throw(output, map_name, demo, combo, index):
     """The library clip of one of a combo's utilities, when the throw was captured on its own."""
     reference = {**combo["throws"][index], "round": combo.get("round"), "player": combo.get("player")}
@@ -127,6 +176,14 @@ def render_items(output, segments, report=None):
         reference = {"exportId": segment["exportId"], "file": segment["file"]}
         item = {"map": segment["map"], "title": segment["title"], "reference": reference, "segment": segment}
         hq = read_hq(output, segment["exportId"], segment["file"], capture_key(segment))
+        if is_team_setup(clip):
+            # The setup's video, 1080p or library, holds every part: each segment keeps its own.
+            item["derived"] = True
+            item["file"] = hq["file"] if hq else segment["libraryFile"]
+            item["trim"] = list(part_offsets(clip, TICK_RATE)[team_part_index(clip, segment.get("throw"))])
+            item["clip"] = setup_throw_clip(clip, segment["throw"]) if part == "throw" else victim_clip(clip)
+            items.append(item)
+            continue
         if not combo:
             item["file"] = hq["file"] if hq else segment["libraryFile"]
             item["clip"] = {key: value for key, value in clip.items() if key not in ("pov", "povs")} if hq else clip

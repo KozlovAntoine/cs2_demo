@@ -12,15 +12,18 @@ const COMPILATION_KIND_WORDS = {
     molo: ["molotov", "molotovs", "#cs2molotov"],
     he: ["HE grenade", "HE grenades", "#cs2nades"],
     combo: ["utility combo", "utility combos", "#cs2utility"],
+    setup: ["grenade setup", "grenade setups", "#cs2nades"],
 };
 
 // The list is made of items, each a library clip and the part of it to show:
 // - "clip": a throw's whole clip;
 // - "pov": the thrower's view only (a throw's lineup, or a combo's throws);
 // - "view": a combo's camera angle (or its 3/4 views);
-// - "throws": a combo's utilities, each as a normal clip; "skip" lists the ones switched off.
+// - "throws": a combo's utilities, each as a normal clip; "skip" lists the ones switched off. For a team setup, its
+//   throwers: each one's view, the last grenade followed in flight;
+// - "victim": a team setup's victim view, to place anywhere in the list.
 // Any item can be switched off ("off") without leaving the list.
-const COMPILATION_PARTS = ["clip", "pov", "view", "throws"];
+const COMPILATION_PARTS = ["clip", "pov", "view", "throws", "victim"];
 
 function readCompilationItems(saved) {
     if (Array.isArray(saved.items)) {
@@ -73,6 +76,23 @@ function isComboClip(clip) {
     return clip?.kind === "combo" && Array.isArray(clip.throws);
 }
 
+// HE grenades of several teammates on one enemy: a combo of mode "team".
+function isTeamSetup(clip) {
+    return isComboClip(clip) && clip.combo?.mode === "team";
+}
+
+// "KSCERATO + molodoy" for a team setup, the thrower otherwise.
+function compilationPlayers(clip) {
+    return isTeamSetup(clip) ? [...new Set(clip.throws.map((throw_) => throw_.player).filter(Boolean))].join(" + ")
+        : clip.player;
+}
+
+// The parts a library clip can show in the list.
+function compilationPartsOf(clip) {
+    if (isTeamSetup(clip)) return ["throws", "victim"];
+    return isComboClip(clip) ? ["pov", "view", "throws"] : ["clip", "pov"];
+}
+
 // The items still present in the library, in the saved order: [{ item, clip, match }].
 function compilationEntries(catalogue, state) {
     const clips = new Map();
@@ -86,8 +106,8 @@ function compilationEntries(catalogue, state) {
     return state.items.flatMap((item) => {
         const found = clips.get(item.id);
         if (!found) return [];
-        // A combo shows its parts, a throw its clip or its POV.
-        if (isComboClip(found.clip) ? item.part === "clip" : ["view", "throws"].includes(item.part)) return [];
+        // A combo shows its parts, a setup its throwers and its victim, a throw its clip or its POV.
+        if (!compilationPartsOf(found.clip).includes(item.part)) return [];
         return [{ item, ...found }];
     });
 }
@@ -103,10 +123,12 @@ function hasCompilationClip(state, clip) {
         && state.items.some((item) => item.id === id));
 }
 
-// A throw adds its clip; a combo adds its POV, its camera angle and its utilities, all switched on.
+// A throw adds its clip; a combo adds its POV, its camera angle and its utilities; a setup its throwers, then its
+// victim's view. All switched on.
 function compilationItemsFor(clip) {
     const id = compilationClipId(clip);
-    return isComboClip(clip) ? [{ id, part: "pov" }, { id, part: "view" }, { id, part: "throws" }] : [{ id, part: "clip" }];
+    if (!isComboClip(clip)) return [{ id, part: "clip" }];
+    return compilationPartsOf(clip).map((part) => ({ id, part }));
 }
 
 function toggleCompilationItems(state, clip) {
@@ -178,6 +200,7 @@ const COMPILATION_THROW_LABELS = { smoke: "Smoke", flash: "Flash", molo: "Moloto
 
 function compilationPartLabel({ item, clip }, numbers) {
     const number = numbers.get(item.id);
+    if (isTeamSetup(clip)) return item.part === "victim" ? `POV victime ${number}` : `Grenades ${number}`;
     if (item.part === "pov") return number ? `POV combo ${number}` : "POV";
     if (item.part === "view") return `${clip.combo?.mode === "shared" ? "Caméra angle" : "Vues 3/4"} ${number}`;
     if (item.part === "throws") return `Combo ${number}`;
@@ -226,7 +249,9 @@ function compilationItemControls(entry, numbers, onChange) {
                 if (!item.skip.length) delete item.skip;
                 onChange();
             });
-            option.append(box, ` ${numbers.get(item.id)}.${index + 1} ${COMPILATION_THROW_LABELS[throw_.kind] ?? throw_.kind}`);
+            const name = COMPILATION_THROW_LABELS[throw_.kind] ?? throw_.kind;
+            // A setup's grenades come from different players.
+            option.append(box, ` ${numbers.get(item.id)}.${index + 1} ${name}${isTeamSetup(clip) && throw_.player ? ` ${throw_.player}` : ""}`);
             option.addEventListener("click", (event) => event.stopPropagation());
             throws.append(option);
         });
@@ -309,14 +334,17 @@ function joinWords(words) {
 function compilationDescription(entries) {
     if (!entries.length) return "";
     const maps = [...new Set(entries.map(({ match }) => compilationMapLabel(match.map)))];
-    const kindKeys = [...new Set(entries.map(({ clip }) => clip.kind))].filter((kind) => COMPILATION_KIND_WORDS[kind]);
+    const kindKeys = [...new Set(entries.map(({ clip }) => isTeamSetup(clip) ? "setup" : clip.kind))]
+        .filter((kind) => COMPILATION_KIND_WORDS[kind]);
     const callouts = [...new Set(entries.map(({ clip, match }) => compilationCallout(clip, match)).filter(Boolean))];
     const single = entries.length === 1;
     const what = kindKeys.length === 1 ? COMPILATION_KIND_WORDS[kindKeys[0]][single ? 0 : 1] : (single ? "lineup" : "lineups");
     const zone = callouts.length && callouts.length <= 2 ? ` for ${joinWords(callouts)}` : "";
     const where = maps.length <= 3 ? ` on ${joinWords(maps)}` : "";
     const title = `${single ? "" : `${entries.length} `}CS2 ${what}${zone}${where}`;
-    const credits = [...new Set(entries.map(({ clip }) => [clip.player, clip.team].filter(Boolean).join(", ")).filter(Boolean))];
+    // Every thrower of a team setup is credited.
+    const credits = [...new Set(entries.flatMap(({ clip }) => (isTeamSetup(clip) ? clip.throws : [clip])
+        .map((thrower) => [thrower.player, thrower.team].filter(Boolean).join(", "))).filter(Boolean))];
     const creditsLabel = `${what.charAt(0).toUpperCase()}${what.slice(1)} from:`;
     const tags = ["#cs2", "#counterstrike", "#cs2lineups", "#cs2tips",
         ...maps.slice(0, 3).map((map) => `#${map.toLowerCase().replace(/[^a-z0-9]/g, "")}`),
@@ -364,7 +392,8 @@ function compilationAnalysisRequest(entries) {
     };
 }
 
-// After the analysis: each throw gets its POV (switched off) and the combos it belongs to, just after it.
+// After the analysis: each throw gets its POV (switched off) and the combos it belongs to, just after it. The parts
+// a combo does not have (a setup has no camera angle) leave the list with the next render.
 function applyCompilationAnalysis(state, links) {
     const items = [];
     const present = new Set(state.items.map((item) => `${item.id}#${item.part}`));
@@ -379,7 +408,7 @@ function applyCompilationAnalysis(state, links) {
         if (item.part !== "clip") continue;
         add({ id: item.id, part: "pov", off: true });
         for (const combo of links?.[item.id] ?? []) {
-            for (const part of ["pov", "view", "throws"]) add({ id: combo, part });
+            for (const part of ["pov", "view", "throws", "victim"]) add({ id: combo, part });
         }
     }
     state.items = items;

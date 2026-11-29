@@ -444,7 +444,7 @@ function renderClipTitle(clip) {
 
 function renderClipMeta(clip) {
     const meta = byId("clip-meta");
-    meta.textContent = [library && clip.player, sideLabel(clip), `round ${clip.round}`,
+    meta.textContent = [library && compilationPlayers(clip), sideLabel(clip), `round ${clip.round}`,
         `${clip.duration.toLocaleString("fr-FR")} s${clip.estimated ? " · fin estimée" : ""}`].filter(Boolean).join(" · ");
     const badge = frequencyBadge(clip, true);
     if (badge) meta.append(" · ", badge);
@@ -463,9 +463,15 @@ function renderClipMeta(clip) {
     }
 }
 
-// "Smoke + Smoke + Flash · angle commun à 9,1 m" or "… · 3 vues 3/4".
+// "Smoke + Smoke + Flash · angle commun à 9,1 m" or "… · 3 vues 3/4"; "HE + HE · POV victime d1Ledez · 28 HP · kill"
+// for a team setup.
 function comboSummary(clip) {
     const throws = (clip.throws ?? []).map((throw_) => kinds[throw_.kind]?.label ?? throw_.kind).join(" + ");
+    if (isTeamSetup(clip)) {
+        const victim = clip.combo.victim ?? {};
+        return [throws, victim.player && `POV victime ${victim.player}`, victim.damage && `${victim.damage} HP`,
+            victim.killed && "kill"].filter(Boolean).join(" · ");
+    }
     const cameras = clip.combo?.cameras ?? [];
     const view = clip.combo?.mode === "shared" && cameras[0]
         ? `angle commun à ${(cameras[0].height * 0.0254).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} m`
@@ -651,9 +657,10 @@ function renderRadarAnchorLinks(anchor) {
     const endpoint = pointSelect.value === "impact" ? "launch" : "impact";
     const label = endpoint === "launch" ? "Départ" : "Activation";
     const lower = levelSelect.value === "lower";
-    // A combo has one line to the landing of each of its utilities.
-    const routes = anchor.clips.flatMap((clip) => clip.kind === "combo" && endpoint === "impact" && clip.throws?.length
-        ? clip.throws.map((throw_) => ({ clip, point: throw_.impact, tint: kinds[throw_.kind]?.color }))
+    // A combo has one line to the landing of each of its utilities; a team setup one line to each of its throwers.
+    const routes = anchor.clips.flatMap((clip) => clip.kind === "combo" && clip.throws?.length
+        && (endpoint === "impact" || isTeamSetup(clip))
+        ? clip.throws.map((throw_) => ({ clip, point: throw_[endpoint], tint: kinds[throw_.kind]?.color }))
         : [{ clip, point: clip[endpoint], tint: kinds[clip.kind].color }]);
     for (const { clip, point: endpointPosition, tint } of routes) {
         const position = radarPosition(endpointPosition, radar);
@@ -2160,7 +2167,7 @@ function renderCompilation() {
         title.textContent = compilationCallout(clip, match) || "Zone à définir";
         if (badge) title.append(" ", badge);
         const details = document.createElement("small");
-        details.textContent = `${mapLabel(match.map)} · ${kinds[clip.kind].label} · ${clip.player}`;
+        details.textContent = `${mapLabel(match.map)} · ${kinds[clip.kind].label} · ${compilationPlayers(clip)}`;
         open.append(dot(), title, details);
         open.setAttribute("aria-current", String(clip === selected));
         open.addEventListener("click", () => openCompilationClip({ clip, match }));

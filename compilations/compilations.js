@@ -114,7 +114,7 @@ function renderDraft() {
         title.textContent = compilationCallout(clip, match) || "Zone à définir";
         if (badge) title.append(" ", badge);
         const details = document.createElement("small");
-        details.textContent = [compilationMapLabel(match.map), KIND_LABELS[clip.kind], clip.player, clip.team]
+        details.textContent = [compilationMapLabel(match.map), KIND_LABELS[clip.kind], compilationPlayers(clip), clip.team]
             .filter(Boolean).join(" · ");
         text.append(title, details);
         const open = clipOpenButton(clip, image, text, () => openClipPlayer(list, index));

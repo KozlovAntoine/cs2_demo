@@ -23,7 +23,7 @@ from job_control import JobCancelled
 from job_log import current_job_log
 from replay_library import list_replays
 from throw_inputs import add_held_keys, add_throw_inputs
-from utility_combos import combo_clip, is_combo, same_combo
+from utility_combos import combo_clip, is_combo, is_team_setup, same_combo
 from utility_video import (analyze_demo, clip_videos, create_video_job, demo_combo_groups, find_csdm, record_video,
                            reserve_export)
 
@@ -43,7 +43,8 @@ def library_combos(output, references, export=None):
         for match in catalogue["matches"]:
             for clip in match["clips"]:
                 filename = clip.get("video", "").removeprefix("clips/")
-                if is_combo(clip) and (export or (export_id, filename) in wanted):
+                # A team setup has no landing camera to place again.
+                if is_combo(clip) and not is_team_setup(clip) and (export or (export_id, filename) in wanted):
                     group = groups.setdefault((export_id, match["demo"]), {"catalogue": catalogue, "match": match,
                                                                             "files": []})
                     group["files"].append(filename)

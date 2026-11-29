@@ -106,7 +106,8 @@ def title_card(item, index, total, duration):
         seconds = (tick - start) / TICK_RATE
         return seconds if 0 <= seconds < duration else None
 
-    band = KIND_LABELS[kind]
+    # A team setup's parts all read "GRENADES".
+    band = clip.get("band") or KIND_LABELS[kind]
     if kind == "combo" and clip.get("throws"):
         kinds = [throw.get("kind") for throw in clip["throws"]]
         if len(set(kinds)) == 1 and kinds[0] in PLURAL_LABELS:
@@ -131,7 +132,8 @@ def title_card(item, index, total, duration):
             launches.append((tick - start) / TICK_RATE)
     card["launches"] = sorted(launches) or ([card["launch"]] if card["launch"] is not None else [])
     for pov in clip_povs(clip):
-        if not isinstance(pov.get("offset"), (int, float)) or not 0 < pov["offset"] < duration:
+        # A team setup's victim view is an enemy POV from its first frame.
+        if not isinstance(pov.get("offset"), (int, float)) or not 0 <= pov["offset"] < duration:
             continue
         value = pov.get("value") or 0
         effect = {"blind": f"BLINDED {value:.1f}S", "damage": f"-{value} HP", "inside": "IN THE SMOKE"}.get(

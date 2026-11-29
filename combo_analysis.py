@@ -22,13 +22,15 @@ from utility_combos import COMBO_KIND, LAUNCH_TOLERANCE, is_combo
 
 
 SEARCHED_FILE = ".combos-searched.json"
+# 2: the team grenade setups are looked for with the combos. A demo searched with older rules is searched again.
+SEARCH_VERSION = 2
 
 
 def searched_key(map_name, demo):
     return f"{map_name}/{demo}"
 
 
-def read_searched(output):
+def read_marks(output):
     try:
         data = json.loads((Path(output) / SEARCHED_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -36,11 +38,18 @@ def read_searched(output):
     return data if isinstance(data, dict) else {}
 
 
+def read_searched(output):
+    """The demos searched with the current rules. Older marks are dates only."""
+    return {key: value for key, value in read_marks(output).items()
+            if isinstance(value, dict) and value.get("version", 0) >= SEARCH_VERSION}
+
+
 def mark_searched(output, map_name, demo):
     """Remembers that a demo's combos were looked for, so that the button does not import it again."""
     path = Path(output) / SEARCHED_FILE
-    data = read_searched(output)
-    data[searched_key(map_name, demo)] = datetime.now().astimezone().isoformat(timespec="seconds")
+    data = read_marks(output)
+    data[searched_key(map_name, demo)] = {"version": SEARCH_VERSION,
+                                          "at": datetime.now().astimezone().isoformat(timespec="seconds")}
     temporary = path.with_name(f".{path.name}.tmp")
     temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     temporary.replace(path)
@@ -56,8 +65,9 @@ def library_combos(output):
 
 
 def contains(combo, clip):
-    return combo.get("round") == clip.get("round") and combo.get("player") == clip.get("player") and any(
-        throw.get("kind") == clip.get("kind")
+    """True when the clip's throw is one of the combo's. A team setup's throws each name their thrower."""
+    return combo.get("round") == clip.get("round") and any(
+        throw.get("kind") == clip.get("kind") and throw.get("player", combo.get("player")) == clip.get("player")
         and abs(throw.get("launchTick", -10_000) - clip.get("launchTick", 10_000)) <= LAUNCH_TOLERANCE
         for throw in combo.get("throws") or [])
 

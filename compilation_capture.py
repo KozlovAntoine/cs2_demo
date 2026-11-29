@@ -22,7 +22,7 @@ from job_control import JobCancelled, job_checkpoint
 from enemy_pov import clip_povs
 from job_log import current_job_log
 from replay_library import list_replays, saved_demo
-from utility_combos import detect_combos, is_combo, same_combo
+from utility_combos import detect_combos, is_combo, is_team_setup, same_combo
 from utility_video import analyze_demo, clip_videos, create_video_job, describe_archive, load_demos, record_video, reserve_export
 
 
@@ -47,7 +47,8 @@ class MissingDemos(ValueError):
 
 
 def hq_paths(output, export_id, filename, part="clip"):
-    """A clip's 1080p capture and its details. A combo has one per part: "pov", "view" and "throw-<index>"."""
+    """A clip's 1080p capture and its details. A combo has one per part: "pov", "view" and "throw-<index>"; a team
+    setup one for all its parts, like a clip."""
     folder = output / export_id / HQ_FOLDER
     stem = Path(filename).stem if part == "clip" else f"{Path(filename).stem}-{part}"
     return folder / f"{stem}.mp4", folder / f"{stem}.json"
@@ -156,10 +157,23 @@ def stage_demo(source, work):
     return target
 
 
+def setup_capture(setup, throws):
+    """The clip to capture for a library team setup, all its parts at once: each throw found in the demo again for
+    its thrower, and the last one for the grenade camera."""
+    found = [next((item for item in throws if same_throw({**throw, "round": setup.get("round")}, item)), None)
+             for throw in setup["throws"]]
+    if any(item is None for item in found):
+        return None
+    return {**setup, "steamId": found[0]["steamId"], "flight": found[-1]["flight"], "yaw": found[-1]["yaw"], "povs": [],
+            "throws": [{**throw, "steamId": item["steamId"]} for throw, item in zip(setup["throws"], found)]}
+
+
 def combo_capture(entry, throws, tick_rate):
     """The clip to capture for one part of a library combo: its saved cameras, the thrower found in the demo."""
     combo = entry["clip"]
     part = entry["part"]
+    if is_team_setup(combo):
+        return setup_capture(combo, throws)
     if part.startswith("throw-"):
         throw = combo["throws"][int(part.removeprefix("throw-"))]
         reference = {**throw, "round": combo.get("round"), "player": combo.get("player")}

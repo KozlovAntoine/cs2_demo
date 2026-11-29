@@ -29,8 +29,10 @@ from replay_library import replay_paths, save_replay_demo
 from round_replay import demo_header, write_round_replay
 from throw_groups import RADAR_GROUP_RADIUS, THROW_GROUP_SIZE_UNITS, group_throws
 from throw_index import record_throw_index
+from team_setups import detect_setups, setup_clip
 from throw_inputs import add_held_keys, add_throw_inputs, finite, open_demo_parser
-from utility_combos import COMBO_KIND, PATH_SAMPLE_TICKS, combo_clip, combo_parts, detect_combos, is_combo, same_combo
+from utility_combos import (COMBO_KIND, PATH_SAMPLE_TICKS, combo_clip, combo_parts, detect_combos, is_combo, is_team_setup,
+                            same_combo)
 
 
 ROOT = Path(__file__).resolve().parent
@@ -231,6 +233,27 @@ def combo_plan(clip, tick_rate):
     return plan
 
 
+def team_plan(clip, tick_rate):
+    """The sequences of a team setup: each thrower's view, the last one's grenade followed in flight until the
+    explosions, then the victim's view."""
+    throws, victim = clip["throws"], clip["combo"]["victim"]
+    plan = []
+    for part in clip["combo"]["parts"]:
+        span = (part["startTick"], part["endTick"])
+        camera = None
+        if part["name"] == "victim":
+            target = {"playerSteamId": victim["steamId"], "playerName": victim["player"]}
+        else:
+            throw = throws[part["throw"]]
+            target = {"playerSteamId": throw["steamId"], "playerName": throw["player"]}
+            if part["name"] == "follow":
+                camera = {"launchTick": throw["launchTick"], "activationTick": throw["activationTick"],
+                          "endTick": span[1], "cameraEndTick": span[1], "flight": clip["flight"],
+                          "impact": throw["impact"], "yaw": clip["yaw"]}
+        plan.append((span, camera, [{**target, "tick": span[0] - tick_rate // 2}]))
+    return plan
+
+
 def create_video_job(demo, clips, tick_rate, job_folder, capture_height=720):
     job_folder.mkdir()
     render_folder = job_folder / "video"
@@ -244,7 +267,9 @@ def create_video_job(demo, clips, tick_rate, job_folder, capture_height=720):
         povs = clip_povs(clip)
         thrower = {"tick": start - tick_rate // 2, "playerSteamId": clip["steamId"], "playerName": clip["player"]}
         enemies = [{"tick": pov["tick"], "playerSteamId": pov["steamId"], "playerName": pov["player"]} for pov in povs]
-        if is_combo(clip):
+        if is_team_setup(clip):
+            plan = team_plan(clip, tick_rate)
+        elif is_combo(clip):
             plan = combo_plan(clip, tick_rate)
         else:
             grenade = {key: clip[key] for key in ("launchTick", "activationTick", "endTick", "flight", "impact", "yaw")}
@@ -276,7 +301,8 @@ def create_video_job(demo, clips, tick_rate, job_folder, capture_height=720):
                 cfg += [f'mirv_cmd addAtTick {part_start - 16} "spec_mode 6"',
                         f'mirv_cmd addAtTick {part_start + 1} "spec_mode 6"']
             elif camera:
-                cfg.append(f'mirv_cmd addAtTick {launch} "spec_mode 6"')
+                # The grenade camera from its release: the followed throw of a setup is not the clip's first one.
+                cfg.append(f'mirv_cmd addAtTick {camera.get("launchTick", launch)} "spec_mode 6"')
             sequences.append({
                 "number": sequence, "startTick": part_start, "endTick": part_end, "cfg": "\n".join(cfg),
                 "playerCameras": cameras,
@@ -442,7 +468,8 @@ def run_demo_analyzer(installation, demo, folder, **options):
 
 
 def analyze_demo(installation, demo, kind, work, *, replay_output=None, contexts=None, keep_demo=False,
-                 enemy_pov=False, keep_replay=False):
+                 enemy_pov=False, keep_replay=False, setups=None):
+    """(map, tick rate, throws, checksum) of a demo. setups, a list, receives the demo's team grenade setups."""
     job_checkpoint()
     with tempfile.TemporaryDirectory(dir=work) as temp:
         folder = Path(temp)
@@ -461,6 +488,15 @@ def analyze_demo(installation, demo, kind, work, *, replay_output=None, contexts
             except Exception:
                 if logger := current_job_log():
                     logger.warning("POV ennemie indisponible pour %s", demo.name, exc_info=True)
+        if setups is not None and result[2]:
+            try:
+                # The damages and kills of the setups are only in the analyser's files.
+                setups.extend(detect_setups(folder, demo, result[2], result[1]))
+            except JobCancelled:
+                raise
+            except Exception:
+                if logger := current_job_log():
+                    logger.warning("Setups de grenades indisponibles pour %s", demo.name, exc_info=True)
         if contexts is not None:
             try:
                 contexts.update(extract_context(folder, demo, {id(clip): clip for clip in result[2]}))
@@ -757,16 +793,21 @@ def demo_combo_groups(demo, throws, tick_rate):
     return detect_combos(throws, tick_rate, combo_paths(demo, throws, tick_rate))
 
 
-def demo_combos(output, demo, map_name, tick_rate, throws, update, keep=None):
-    """The combos of a demo that the library does not have yet, with their landing cameras. keep(throws) can
-    choose some of them, for a trial."""
+def demo_combos(output, demo, map_name, tick_rate, throws, update, keep=None, setups=()):
+    """The combos of a demo that the library does not have yet: one player's utilities with their landing cameras,
+    then the team setups among setups (analyze_demo's). keep(throws) can choose some of them, for a trial."""
     known = combo_references(output, map_name, demo.name)
-    groups = [members for members in demo_combo_groups(demo, throws, tick_rate)
-              if not any(same_combo(members, combo) for combo in known) and (keep is None or keep(members))]
-    if not groups:
+
+    def new(members):
+        return not any(same_combo(members, combo) for combo in known) and (keep is None or keep(members))
+
+    groups = [members for members in demo_combo_groups(demo, throws, tick_rate) if new(members)]
+    team = [(members, victim) for members, victim in setups if new(members)]
+    if not groups and not team:
         return []
     # Each throw's keys and lineup, for the compilation titles of its part of the combo.
-    pending = [throw for members in groups for throw in members if "lineup" not in throw and "duration" not in throw]
+    pending = [throw for members in [*groups, *(members for members, _ in team)] for throw in members
+               if "lineup" not in throw and "duration" not in throw]
     if pending:
         try:
             add_throw_inputs(demo, pending, tick_rate)
@@ -775,15 +816,23 @@ def demo_combos(output, demo, map_name, tick_rate, throws, update, keep=None):
         except Exception:
             if logger := current_job_log():
                 logger.warning("Commandes des combos indisponibles pour %s", demo.name, exc_info=True)
-    try:
-        from map_geometry import load_geometry
-        geometry = load_geometry(map_name, output)
-    except ImportError:
-        geometry = None
-    combos = [combo_clip(members, tick_rate, geometry) for members in groups]
-    shared = sum(combo["combo"]["mode"] == "shared" for combo in combos)
-    update("Analyse", f"{len(combos)} {'combo' if len(combos) == 1 else 'combos'} · angle commun {shared}/{len(combos)}"
-           + ("" if geometry else " · géométrie de la carte indisponible, vues 3/4"))
+    combos = []
+    if groups:
+        try:
+            from map_geometry import load_geometry
+            geometry = load_geometry(map_name, output)
+        except ImportError:
+            geometry = None
+        combos = [combo_clip(members, tick_rate, geometry) for members in groups]
+        shared = sum(combo["combo"]["mode"] == "shared" for combo in combos)
+        update("Analyse", f"{len(combos)} {'combo' if len(combos) == 1 else 'combos'} · angle commun {shared}/{len(combos)}"
+               + ("" if geometry else " · géométrie de la carte indisponible, vues 3/4"))
+    if team:
+        found = [setup_clip(members, victim, tick_rate) for members, victim in team]
+        kills = sum(clip["combo"]["victim"]["killed"] for clip in found)
+        update("Analyse", f"{len(found)} {'setup' if len(found) == 1 else 'setups'} de grenades · "
+               f"{kills} {'kill' if kills == 1 else 'kills'}")
+        combos += found
     return combos
 
 
@@ -809,11 +858,13 @@ def export_demos(args, source, installation, out, work, update, on_import, on_pr
         # Kept for every import: the score and the compilation tag read it from the library later.
         contexts = None if args.prepare else {}
         kind = args.type if args.prepare and args.type != COMBO_KIND else "all"
+        # The team setups are found with the combos.
+        setups = [] if args.type in ("all", COMBO_KIND) else None
         result = analyze_demo(installation, demo, kind, work,
                               replay_output=None if args.prepare else out.parent, contexts=contexts,
                               keep_demo=getattr(args, "keep_demo", False), enemy_pov=enemy_pov,
-                              keep_replay=args.type == COMBO_KIND)
-        return result, contexts
+                              keep_replay=args.type == COMBO_KIND, setups=setups)
+        return result, contexts, setups
 
     if top_count:
         # Rank every demo of the source first, then capture the best throws wherever they are.
@@ -821,8 +872,8 @@ def export_demos(args, source, installation, out, work, update, on_import, on_pr
         for number, demo in enumerate(demos, 1):
             job_checkpoint()
             update("Classement", f"Démo {number}/{len(demos)} · {demo.name}")
-            result, contexts = analyze(demo)
-            analyses[demo] = (result, contexts)
+            result, contexts, setups = analyze(demo)
+            analyses[demo] = (result, contexts, setups)
             map_name, tick_rate, throws, _ = result
             previous, removed = throw_references(out.parent, map_name)
             unique, occurrences = group_throws(throws, previous, removed=removed)
@@ -869,7 +920,7 @@ def export_demos(args, source, installation, out, work, update, on_import, on_pr
         fingerprint = demo_fingerprint(demo) if not args.prepare else None
         if fingerprint and fingerprint[0] in imports:
             update("Analyse", f"{demo.name} · Déjà importé.")
-        (map_name, tick_rate, throws, checksum), contexts = analyze(demo)
+        (map_name, tick_rate, throws, checksum), contexts, setups = analyze(demo)
         if not throws:
             update("Analyse", f"{map_name} : aucun lancer correspondant.")
             finish_demo(demo, fingerprint, demo_member, map_name)
@@ -916,7 +967,7 @@ def export_demos(args, source, installation, out, work, update, on_import, on_pr
         if args.type in ("all", COMBO_KIND):
             # Every combo is captured, without the score threshold of the throws.
             combos = demo_combos(out.parent, demo, map_name, tick_rate, throws, update,
-                                 getattr(args, "combo_filter", None))
+                                 getattr(args, "combo_filter", None), setups or ())
             clips = clips + combos
         if not clips:
             finish_demo(demo, fingerprint, demo_member, map_name)
@@ -933,7 +984,9 @@ def export_demos(args, source, installation, out, work, update, on_import, on_pr
             with_pov = sum(bool(clip_povs(clip)) for clip in clips)
             update("Analyse", f"POV ennemie · {with_pov}/{len(clips)} clips.")
         try:
-            add_held_keys(demo, clips, tick_rate)
+            # A setup's keys are each thrower's, on their own throw.
+            add_held_keys(demo, [*clips, *(throw for clip in clips if is_team_setup(clip) for throw in clip["throws"])],
+                          tick_rate)
         except JobCancelled:
             raise
         except Exception:

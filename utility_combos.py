@@ -8,12 +8,16 @@ A combo is recorded in parts, in this order:
   above at three quarters per utility, each from 2 s before its detonation to 2 s after it (combo_cameras.py).
 The cameras never follow the grenades in flight. Each utility of a combo is also a normal throw: it is indexed,
 scored and captured as a clip of its own like any other throw.
+
+Team setups, HE grenades of several teammates landing together on an enemy, are combos too, of mode "team"
+(team_setups.py).
 """
 
 import math
 
 
 COMBO_KIND = "combo"
+TEAM_MODE = "team"
 # Two throws belong to the same combo when the second one leaves at most this long after the first one, and the
 # thrower stays within less than 2 m of where the combo started (height included), at each throw and in between.
 # 0.0254 m per game unit.
@@ -136,6 +140,18 @@ def same_combo(members, combo):
 
 def is_combo(clip):
     return clip.get("kind") == COMBO_KIND and isinstance((clip.get("combo") or {}).get("parts"), list)
+
+
+def is_team_setup(clip):
+    """A combo of several players' grenades: its throws, then its victim's view, instead of landing cameras."""
+    return is_combo(clip) and clip["combo"].get("mode") == TEAM_MODE
+
+
+def team_part_index(clip, throw=None):
+    """The position of a setup's part among its recorded parts: the part of the thrower of a throw (its index in
+    the setup's throws), or the victim's when throw is None."""
+    return next(index for index, part in enumerate(clip["combo"]["parts"])
+                if (part["name"] == "victim" if throw is None else part.get("throw") == throw))
 
 
 def combo_parts(clip):

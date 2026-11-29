@@ -117,7 +117,22 @@ Dans la liste d’une compilation, chaque élément se déplace avec ↑ ↓, se
 - **Caméra angle**, ou **Vues 3/4** sans angle commun ;
 - **Combo N**, le clip normal de chaque utilitaire, chacun avec sa case (« 1.3 Flash »).
 
-**+ POV**, dans la liste ou sous la vidéo, ajoute la vue du lanceur d’un clip, jusqu’au lancer, comme élément à part. Tu peux par exemple la placer en tête de compilation. **Analyser** relit les démos des clips de la liste. Une démo dont les combos n’ont jamais été cherchés est réimportée pour ses combos seulement, et CS2 enregistre ceux qu’il trouve. Ensuite, chaque clip reçoit sa POV, désactivée, et les combos dont il fait partie, juste après lui. Un élément désactivé n’est ni enregistré en 1080p ni monté.
+### Setups de grenades
+
+Un setup, c’est au moins deux joueurs d’une même équipe qui lancent une HE au même endroit, presque en même temps, pour faire un maximum de dégâts. Les HE viennent de joueurs différents, dans le même round. Chacune explose au plus 1,5 s et 8 m après la première, et au moins un ennemi en prend au moins deux. Cet ennemi est la victime du setup : celui qui meurt en premier, sinon celui qui prend le plus de grenades, puis le plus de dégâts. Une mort compte si elle vient de l’équipe des lanceurs, au plus 4 s après la dernière grenade reçue. Les setups sont cherchés avec les combos, à chaque analyse d’un `.dem` ou d’un `.rar`, et rangés dans le filtre **Combo**. Le texte sous la vidéo donne la victime, ses dégâts et son kill. Les réglages se trouvent dans `team_setups.py`.
+
+Le clip d’un setup s’enregistre en trois temps :
+
+1. La POV de chaque lanceur sauf le dernier, de 3 s avant son lancer à 0,5 s après.
+2. La POV du dernier lanceur, de 3 s avant son lancer. La caméra suit ensuite sa grenade jusqu’à 1 s après la dernière explosion.
+3. La POV de la victime, de 1 s avant la première grenade reçue à 1 s après sa mort, ou 1,5 s après la dernière grenade si elle survit.
+
+Dans une compilation, le bandeau de chaque partie indique « DUST2 · GRENADES ». Un setup ajoute deux éléments :
+
+- **Grenades N**, les lanceurs, chacun avec sa case (« 1.2 HE molodoy ») ;
+- **POV victime N**, la vue de la victime, à placer où tu veux, avant ou après les lanceurs.
+
+**+ POV**, dans la liste ou sous la vidéo, ajoute la vue du lanceur d’un clip, jusqu’au lancer, comme élément à part. Tu peux par exemple la placer en tête de compilation. **Analyser** relit les démos des clips de la liste. Une démo dont les combos n’ont jamais été cherchés est réimportée pour ses combos seulement, et CS2 enregistre ceux qu’il trouve. Ensuite, chaque clip reçoit sa POV, désactivée, et les combos et setups dont il fait partie, juste après lui. Une démo fouillée avant l’arrivée des setups est fouillée à nouveau. Un élément désactivé n’est ni enregistré en 1080p ni monté.
 
 ## Replays 2D
 
