@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Giveaway · @mbablyat_cs</title>
+<style>
+  @font-face { font-family: "Saira"; src: url("/fonts/SairaCondensed-Bold.ttf"); font-weight: 700; }
+  @font-face { font-family: "Rajdhani"; src: url("/fonts/Rajdhani-Bold.ttf"); font-weight: 700; }
+  :root {
+    --bg: #0c0e11; --panel: #15181d; --line: #262a31; --text: #eef0f3; --muted: #8b919b;
+    --accent: #f7df88; --youtube: #ff4e45; --instagram: #e8559a; --tiktok: #2fe6e0;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: radial-gradient(ellipse at 50% 30%, #1a1d23 0%, var(--bg) 65%);
+    color: var(--text); font: 700 18px/1.3 "Rajdhani", system-ui, sans-serif;
+    display: grid; grid-template-rows: auto 1fr auto; min-height: 100vh;
+  }
+  header { display: flex; justify-content: space-between; align-items: flex-end; padding: 32px 48px 0; }
+  .brand { font: 700 20px "Saira"; letter-spacing: .12em; color: var(--muted); text-transform: uppercase; }
+  .brand b { color: var(--accent); }
+  h1 { margin: 4px 0 0; font: 700 64px/1 "Saira"; letter-spacing: .02em; text-transform: uppercase; }
+  .prize { color: var(--accent); }
+  .period { text-align: right; color: var(--muted); font-size: 18px; }
+  .counts { display: flex; gap: 10px; justify-content: flex-end; margin-top: 8px; }
+  .count { padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; color: var(--text); }
+
+  main { display: grid; grid-template-columns: minmax(420px, 1fr) minmax(320px, 520px); gap: 40px;
+         padding: 32px 48px; min-height: 0; }
+  .stage { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 24px;
+           min-width: 0; }
+  .reel { position: relative; width: 100%; max-width: 760px; height: 220px; border-radius: 20px;
+          background: var(--panel); border: 1px solid var(--line); display: grid; place-items: center;
+          overflow: hidden; }
+  .reel::before, .reel::after { content: ""; position: absolute; left: 0; right: 0; height: 50px; z-index: 1;
+                                pointer-events: none; }
+  .reel::before { top: 0; background: linear-gradient(var(--panel), transparent); }
+  .reel::after { bottom: 0; background: linear-gradient(transparent, var(--panel)); }
+  .reel.won { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0 80px rgba(247, 223, 136, .25); }
+  .flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 2; }
+  .flash.pop { animation: pop .9s ease-out; }
+  @keyframes pop { 0% { opacity: .95; } 100% { opacity: 0; } }
+  .name { font: 700 clamp(40px, 6vw, 92px)/1 "Saira"; letter-spacing: .01em; white-space: nowrap; max-width: 92%;
+          text-align: center; }
+  .name.idle { color: var(--muted); font-size: 44px; }
+  .reel .badge { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); }
+
+  button.go { font: 700 30px "Saira"; letter-spacing: .1em; text-transform: uppercase; color: #15120a;
+              background: var(--accent); border: 0; border-radius: 14px; padding: 18px 48px; cursor: pointer;
+              transition: transform .12s, opacity .2s; }
+  button.go:hover { transform: translateY(-2px); }
+  button.go:disabled { opacity: 0; pointer-events: none; }
+  .hint { color: var(--muted); font-size: 16px; }
+
+  .result { width: 100%; max-width: 760px; display: none; gap: 14px; }
+  .result.shown { display: grid; animation: rise .6s ease-out; }
+  @keyframes rise { from { opacity: 0; transform: translateY(12px); } }
+  .quote { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 18px;
+           color: var(--text); font-size: 20px; }
+  .quote small { display: block; color: var(--muted); font-size: 14px; margin-top: 6px; }
+  .reserves { display: flex; gap: 10px; flex-wrap: wrap; }
+  .reserve { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; }
+  .reserve span { color: var(--muted); margin-right: 6px; }
+
+  aside { min-height: 0; display: flex; flex-direction: column; background: var(--panel);
+          border: 1px solid var(--line); border-radius: 20px; padding: 18px 20px; }
+  aside h2 { margin: 0 0 12px; font: 700 22px "Saira"; letter-spacing: .08em; text-transform: uppercase;
+             color: var(--muted); }
+  .people { overflow: auto; display: flex; flex-wrap: wrap; gap: 8px; align-content: flex-start; }
+  .person { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 8px; border-radius: 999px;
+            background: #1c2026; border: 1px solid transparent; transition: background .15s, border-color .15s; }
+  .person.lit { background: #2a2f37; }
+  .person.winner { border-color: var(--accent); background: rgba(247, 223, 136, .14); color: var(--accent); }
+  .person.reserve-pick { border-color: #5a5f68; }
+  .badge { display: inline-block; font: 700 12px "Saira"; letter-spacing: .06em; padding: 2px 7px;
+           border-radius: 6px; color: #0c0e11; }
+  .badge.youtube { background: var(--youtube); } .badge.instagram { background: var(--instagram); }
+  .badge.tiktok { background: var(--tiktok); }
+
+  footer { padding: 0 48px 22px; color: var(--muted); font: 700 14px/1.5 "Rajdhani", monospace; }
+  footer code { color: var(--text); font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } header { flex-direction: column;
+    align-items: flex-start; gap: 12px; } .period, .counts { text-align: left; justify-content: flex-start; } }
+  @media (prefers-reduced-motion: reduce) { .flash.pop, .result.shown { animation: none; } }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="brand"><b>@mbablyat_cs</b> · tirage au sort</div>
+    <h1>Giveaway <span class="prize" id="prize"></span></h1>
+  </div>
+  <div>
+    <div class="period" id="period"></div>
+    <div class="counts" id="counts"></div>
+  </div>
+</header>
+<main>
+  <section class="stage">
+    <div class="reel" id="reel"><div class="flash" id="flash"></div><span id="reelBadge"></span>
+      <div class="name idle" id="name">Prêt pour le tirage</div></div>
+    <button class="go" id="go">Lancer le tirage</button>
+    <div class="hint" id="hint">Une chance par compte · tes propres commentaires ne comptent pas</div>
+    <div class="result" id="result">
+      <div class="quote" id="quote"></div>
+      <div class="reserves" id="reserves"></div>
+    </div>
+  </section>
+  <aside>
+    <h2 id="peopleTitle">Participants</h2>
+    <div class="people" id="people"></div>
+  </aside>
+</main>
+<footer id="proof"></footer>
+<script>
+const token = location.hash.slice(1);
+const $ = (id) => document.getElementById(id);
+const PLATFORM = { youtube: "YT", instagram: "IG", tiktok: "TT" };
+const badge = (platform) => `<span class="badge ${platform}">${PLATFORM[platform]}</span>`;
+const escape = (text) => String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const when = (iso) => new Date(iso).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+let data, chips = new Map();
+
+function proof(result) {
+  const list = `${data.participants.length} participants · liste sha256 <code>${data.list_hash}</code>`;
+  $("proof").innerHTML = result
+    ? `${list}<br>graine <code>${result.seed}</code> · tiré le ${when(result.drawn_at)} · score = sha256(graine:participant), le plus petit gagne · vérifiable avec <code>giveaway_draw.py --verify</code>`
+    : `${list} · la graine est tirée au clic`;
+}
+
+async function load() {
+  data = await (await fetch("/data.json")).json();
+  $("prize").textContent = data.prize ? `· ${data.prize}` : "";
+  const posted = data.posted_from || data.posted_to
+    ? ` · posts publiés du ${data.posted_from ? when(data.posted_from) : "…"} au ${data.posted_to ? when(data.posted_to) : "…"}` : "";
+  $("period").textContent = `Commentaires du ${when(data.from)} au ${when(data.to)}${posted}`;
+  const counts = {};
+  for (const person of data.participants) counts[person.platform] = (counts[person.platform] || 0) + 1;
+  $("counts").innerHTML = Object.entries(counts).map(([p, n]) => `<span class="count">${badge(p)} ${n}</span>`).join("");
+  $("peopleTitle").textContent = `Participants · ${data.participants.length}`;
+  for (const person of data.participants) {
+    const chip = document.createElement("span");
+    chip.className = "person";
+    chip.innerHTML = `${badge(person.platform)}@${escape(person.handle)}`;
+    $("people").append(chip);
+    chips.set(person.key, chip);
+  }
+  proof(data.draw);
+  if (data.draw) show(data.draw, false);
+}
+
+function setReel(person) {
+  $("name").classList.remove("idle");
+  const name = $("name");
+  name.textContent = `@${person.handle}`;
+  // Long handles shrink to fit the reel instead of being cut.
+  name.style.fontSize = "";
+  const room = $("reel").clientWidth * 0.92;
+  if (name.scrollWidth > room) name.style.fontSize = `${parseFloat(getComputedStyle(name).fontSize) * room / name.scrollWidth}px`;
+  $("reelBadge").innerHTML = badge(person.platform);
+  for (const chip of chips.values()) chip.classList.remove("lit");
+  chips.get(person.key)?.classList.add("lit");
+}
+
+function show(result, animate) {
+  const winner = result.winner;
+  setReel(winner);
+  $("reel").classList.add("won");
+  if (animate) { $("flash").classList.remove("pop"); void $("flash").offsetWidth; $("flash").classList.add("pop"); }
+  chips.get(winner.key)?.classList.add("winner");
+  for (const person of result.reserves) chips.get(person.key)?.classList.add("reserve-pick");
+  $("go").disabled = true;
+  $("hint").textContent = "Gagnant · à contacter uniquement depuis @mbablyat_cs";
+  $("quote").innerHTML = `« ${escape(winner.first_comment) || "(commentaire sans texte)"} »<small>${winner.comments} commentaire${winner.comments > 1 ? "s" : ""} · le premier le ${when(winner.first_comment_at)}</small>`;
+  $("reserves").innerHTML = result.reserves.map((p, i) =>
+    `<span class="reserve"><span>Suppléant ${i + 1}</span>${badge(p.platform)} @${escape(p.handle)}</span>`).join("");
+  $("result").classList.add("shown");
+  proof(result);
+}
+
+async function spin() {
+  $("go").disabled = true;
+  $("hint").textContent = "Tirage…";
+  const response = await fetch("/draw", { method: "POST", headers: { "X-Draw-Token": token } });
+  if (!response.ok) { $("hint").textContent = "Le tirage a été refusé : relance giveaway_draw.py."; $("go").disabled = false; return; }
+  const result = await response.json();
+  const people = data.participants;
+  const quick = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // The reel runs through the names, slowing down, and stops on the winner the click drew.
+  const steps = quick ? 4 : Math.max(28, Math.min(46, people.length * 3));
+  let delay = 45;
+  for (let i = 0; i < steps; i++) {
+    setReel(people[Math.floor(Math.random() * people.length)]);
+    await new Promise((r) => setTimeout(r, delay));
+    delay *= quick ? 1 : 1.085;
+  }
+  show(result, true);
+}
+
+$("go").addEventListener("click", spin);
+document.addEventListener("keydown", (event) => { if (event.code === "Space" && !$("go").disabled) { event.preventDefault(); spin(); } });
+load();
+</script>
+</body>
+</html>

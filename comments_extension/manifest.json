@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "CS2 Utilities · commentaires",
+  "version": "1.0",
+  "description": "Lit les commentaires de @mbablyat_cs sur Instagram et TikTok quand social_comments.py le demande.",
+  "host_permissions": ["https://www.instagram.com/*", "https://www.tiktok.com/*", "http://127.0.0.1/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    { "matches": ["https://www.instagram.com/*"], "js": ["instagram.js", "content.js"], "run_at": "document_start" },
+    { "matches": ["https://www.tiktok.com/*"], "js": ["tiktok.js", "content.js"], "run_at": "document_start" }
+  ]
+}

@@ -103,6 +103,12 @@ CS2 Utilities is a local, browser-based application for turning Counter-Strike 2
 - Move the complete library, videos, favorites, and callout zones by copying the `exports/` folder.
 - Share an individual gallery by sending its complete export folder; its `index.html` can be opened in a browser to view the clips. Some library management features require the running local application.
 
+## Comments and giveaway draw
+
+- Gather the comments of @mbablyat_cs on YouTube, Instagram and TikTok for a date-time range with `social_comments.py`, optionally only under posts published in a second range. The result is written to `exports/comments/` as JSON and CSV; the account's own comments are kept but marked.
+- YouTube is read through the Data API with a read-only key in `.local/youtube/api_key.txt`. Instagram and TikTok are read in the running Chrome, in the profile signed in to the account, by the unpacked extension in `comments_extension/` (installed once; see its README). A TikTok puzzle or a signed-out tab is retried every 10 seconds.
+- Draw a winner and reserves with `giveaway_draw.py`: one chance per account and per platform, the account's own comments and `--exclude` accounts left out. The draw page, made to be filmed, lists every participant and draws on its button; the draw is saved in `exports/giveaways/` and checked again with `--verify`, since each score is SHA-256 of the random seed and the participant.
+
 ## Runtime requirements and configuration
 
 - Python 3.10 or later on Windows is required to run the local application. The default address is `http://127.0.0.1:38473`.
