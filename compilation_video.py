@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from enemy_pov import clip_povs
-from follow_banner import BANNER, DURATION as BANNER_SECONDS, banner_file
+from follow_banner import BANNER, DURATION as BANNER_SECONDS, VOICE, VOICE_AT, VOICE_VOLUME, banner_file
 from compilation_titles import FRAME_HEIGHT, FRAME_TOP, HEIGHT, WIDTH, titles
 from job_control import job_checkpoint
 from utility_video import run
@@ -445,8 +445,18 @@ def assemble(output, ffmpeg, ffprobe, items, report, target, layout=None):
         playlist = work / "segments.txt"
         playlist.write_text("".join(f"file '{segment.name}'\n" for segment in segments), encoding="utf-8")
         result = work / "compilation.mp4"
+        # The banner's "Follow me", mixed once over the joined audio: it may run across a cut.
+        voice_at = BANNER_AT + VOICE_AT
+        if top is not None and BANNER.is_file() and VOICE.is_file() and voice_at < elapsed:
+            audio = ["-i", str(VOICE), "-filter_complex",
+                     f"[1:a]aresample=48000,aformat=channel_layouts=stereo,volume={VOICE_VOLUME},"
+                     f"adelay={round(voice_at * 1000)}:all=1[voice];"
+                     "[0:a][voice]amix=inputs=2:duration=first:normalize=0[a]",
+                     "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k"]
+        else:
+            audio = ["-c", "copy"]
         run([ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0",
-             "-i", playlist.name, "-c", "copy", "-movflags", "+faststart", result.name],
+             "-i", playlist.name, *audio, "-movflags", "+faststart", result.name],
             capture_output=True, encoding="utf-8", cwd=work)
         if not result.is_file() or not result.stat().st_size:
             raise ValueError(f"FFmpeg n’a pas assemblé la vidéo {label}.")

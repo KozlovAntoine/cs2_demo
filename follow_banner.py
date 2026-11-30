@@ -28,6 +28,9 @@ ACCENT = "#f7df88"
 HANDLE, LINE, BUTTON, BUTTON_DONE = "@mbablyat_cs", "MORE PRO LINEUPS", "FOLLOW", "FOLLOWING"
 # In seconds from the banner's start: the flash lands and pops, the button is clicked, the banner closes.
 POP, CLICK, LEAVE, DURATION = 0.38, 2.0, 4.7, 5.0
+# A CS2 agent's "Follow me" (balkan_epic/request_follow_me_04), a little before the click, quieter than the game.
+VOICE = BRANDING / "follow-voice.wav"
+VOICE_AT, VOICE_VOLUME = CLICK - 0.4, 0.22
 # Line widths of the logo on screen, in pixels: its silhouette, then the lines and holes inside it.
 CONTOUR_PX, DETAIL_PX = 5.0, 2.6
 # Turns made by the flash on its way in, in degrees.
