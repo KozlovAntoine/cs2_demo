@@ -431,7 +431,10 @@ def assemble(output, ffmpeg, ffprobe, items, report, target, layout=None):
     freeze = FREEZE if layout is not None else None
     with tempfile.TemporaryDirectory(prefix=".compilation-", dir=output) as directory:
         work = Path(directory)
-        top = layout.banner_top() if layout is not None and hasattr(layout, "banner_top") else None
+        import giveaway_outro
+        # During the giveaway the end card asks for the follow: the follow banner and its voice are left out.
+        giveaway = layout is not None and getattr(layout, "fonts_dir", None) and giveaway_outro.active()
+        top = layout.banner_top() if layout is not None and hasattr(layout, "banner_top") and not giveaway else None
         segments, elapsed = [], 0.0
         for index, item in enumerate(items, 1):
             job_checkpoint()
@@ -439,6 +442,13 @@ def assemble(output, ffmpeg, ffprobe, items, report, target, layout=None):
             # The follow banner, BANNER_AT seconds into the video, over whichever clips it spans.
             banner = (BANNER, BANNER_AT - elapsed, top) if top is not None and BANNER.is_file() else None
             segment, duration = render_segment(ffmpeg, ffprobe, item, index, len(items), work, layout, freeze, banner)
+            segments.append(segment)
+            elapsed += duration
+        if giveaway:
+            # The giveaway's end card, after the last clip, in the platform's layout.
+            job_checkpoint()
+            report(label, "Fin giveaway…")
+            segment, duration = giveaway_outro.render_outro(ffmpeg, ffprobe, layout, work)
             segments.append(segment)
             elapsed += duration
         report(label, "Assemblage des clips…")

@@ -13,7 +13,7 @@ the next ones are the reserves, in order. The whole draw is saved in exports/giv
 
 computes it again from the saved list and seed.
 
-    python giveaway_draw.py --from 2026-12-01 --to 2026-12-30 --posted-from 2026-12-01 --posted-to 2026-12-30 \
+    python giveaway_draw.py --from 2026-11-30 --to 2026-12-30 --posted-from 2026-11-30 --posted-to 2026-12-30 \
         --prize "Desert Eagle | Starcade"
 """
 import argparse
