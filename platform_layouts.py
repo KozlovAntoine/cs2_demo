@@ -12,7 +12,9 @@ from font_metrics import FONTS_DIR, file_caps, libass_caps, text_width
 
 PLATFORMS = {"tiktok": "TikTok", "instagram": "Instagram", "youtube": "YouTube"}
 # The editor's fonts: Saira Condensed for the callout and the name, Rajdhani for every other title, both bold.
-FONTS = {"big": ("Saira Condensed", "SairaCondensed-Bold.ttf"), "small": ("Rajdhani", "Rajdhani-Bold.ttf")}
+# libass finds a font by the family its file declares: Saira Condensed's file calls it "Saira Condensed
+# Condensed", and asking for "Saira Condensed" silently falls back to Arial.
+FONTS = {"big": ("Saira Condensed Condensed", "SairaCondensed-Bold.ttf"), "small": ("Rajdhani", "Rajdhani-Bold.ttf")}
 BIG = {"callout", "name"}
 # Letter spacing of each title, in pixels, and the editor's default width limits.
 SPACING = {"band": 2, "team": 2, "howto": 4, "effect": 2}
