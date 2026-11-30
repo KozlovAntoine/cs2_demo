@@ -55,8 +55,6 @@ def expand(output, entries):
     """One segment per piece of video: {exportId, file, part, throw?, title, clip, map}, part being "clip", "pov",
     "view" or "throw"."""
     segments = []
-    # The clips whose enemy POV has its own place in the list.
-    apart = {(entry["exportId"], entry["file"]) for entry in entries if entry["part"] == "enemy"}
     for entry in entries:
         clip_file, map_name, clip = find_library_clip(output, entry["exportId"], entry["file"])
         base = {"exportId": entry["exportId"], "file": entry["file"], "title": entry["title"], "clip": clip,
@@ -69,9 +67,6 @@ def expand(output, entries):
             raise ValueError("La POV victime ne concerne que les setups de grenades.")
         if entry["part"] == "enemy" and combo:
             raise ValueError("La POV ennemie ne concerne que les lancers.")
-        if entry["part"] == "clip" and not combo and (entry["exportId"], entry["file"]) in apart:
-            segments.append({**base, "part": "clip", "withoutEnemy": True})
-            continue
         if entry["part"] == "throws":
             if not combo:
                 raise ValueError("Les utilitaires ne concernent que les combos.")
@@ -219,8 +214,8 @@ def render_items(output, segments, report=None):
                 item["clip"] = {key: clip[key] for key in ("kind", "round", "side") if clip.get(key) is not None} | {
                     "lineup": {"controls": {}},
                     "povs": [{**pov, "offset": round(pov["offset"] - first, 3)} for pov in povs]}
-            elif segment.get("withoutEnemy") and first is not None:
-                # The enemy POV comes elsewhere in the list.
+            elif first is not None:
+                # The enemy POV is in the video only as its own item of the list.
                 item["trim"] = [0.0, first]
                 item["clip"] = {key: value for key, value in item["clip"].items() if key not in ("pov", "povs")}
             items.append(item)
