@@ -2,7 +2,7 @@
 
 A compilation goes through up to two stages:
 - the 1080p captures, one CS2 session per demo ("Réenregistrement · Démo 2/3 · …");
-- the montage of each platform version, clip by clip, then the assembly ("TikTok · Clip 2/5 · …").
+- the montage of the platform versions, all at once, each clip by clip then its assembly ("TikTok · Clip 2/5 · …").
 The captures weigh more than the montage when there are any: CS2 is the slow part. The remaining time of the stage
 under way is estimated from its pace, once it has gone on long enough to tell.
 """
@@ -34,6 +34,8 @@ class CompilationProgress:
         self.value, self.title, self.step = 0.0, "Préparation", ""
         self.demo, self.demos = 1, 1
         self.cs2 = None
+        # Per version: the clips rendered, the assembly counting as one more.
+        self.rendered = {}
 
     def capturing(self, capture):
         """Follows the sequences of the CS2 session that starts (capture_progress.CaptureProgress)."""
@@ -75,18 +77,28 @@ class CompilationProgress:
         self.value = self.capture_weight * self.stage_value
 
     def montage(self, phase, message):
+        """The versions are rendered at the same time: the stage adds up their clips."""
         self.enter("montage")
-        platform, per_version = self.platforms.index(phase), self.segments + 1
+        per_version = self.segments + 1
         if clip := CLIP.search(message):
-            done = platform * per_version + int(clip[1]) - 1
-            details = [part for part in message[clip.end():].split(" · ") if part.strip()]
-            self.step = " · ".join([f"Clip {clip[1]}/{clip[2]}", *details])
+            done = int(clip[1]) - 1
         elif message.startswith("Assemblage"):
-            done, self.step = platform * per_version + self.segments, "Assemblage des clips"
+            done = self.segments
         else:
-            done, self.step = (platform + 1) * per_version, message
-        self.stage_value = max(self.stage_value, done / (len(self.platforms) * per_version))
-        self.title = f"Montage {phase} · version {platform + 1}/{len(self.platforms)}"
+            done = per_version
+        self.rendered[phase] = max(self.rendered.get(phase, 0), done)
+        self.stage_value = sum(self.rendered.values()) / (len(self.platforms) * per_version)
+        finished = sum(count >= per_version for count in self.rendered.values())
+        self.title = f"Montage des {len(self.platforms)} versions en parallèle · {finished}/{len(self.platforms)} prêtes"
+
+        def state(name):
+            count = self.rendered.get(name, 0)
+            if count >= per_version:
+                return f"{name} prête"
+            if count >= self.segments:
+                return f"{name} assemblage"
+            return f"{name} clip {min(self.segments, count + 1)}/{self.segments}"
+        self.step = " · ".join(state(name) for name in self.platforms)
         self.value = self.capture_weight + (1 - self.capture_weight) * self.stage_value
 
     def update(self, phase, message):
