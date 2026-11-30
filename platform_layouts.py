@@ -32,6 +32,7 @@ PROFILES = {
         "badge": {"x": 35, "y": 1605, "size": 34, "max": 540, "h": 52, "align": "left"},
         "effect": {"x": 35, "y": 1663, "size": 28, "align": "left"},
         "howto": {"y": 1587, "size": 24}, "keys": {"x": 905, "y": 1636, "scale": 0.8, "align": "right"},
+        "follow": {"y": 1455},
     },
     "instagram": {
         "frame": {"top": 248, "bottom": 1491, "crop": HUD_CROP}, "bar": {"hidden": True},
@@ -42,6 +43,7 @@ PROFILES = {
         "badge": {"x": 79, "y": 1540, "size": 34, "max": 540, "h": 52, "align": "left"},
         "effect": {"x": 79, "y": 1598, "size": 28, "align": "left"},
         "howto": {"y": 1522, "size": 24}, "keys": {"x": 905, "y": 1571, "scale": 0.8, "align": "right"},
+        "follow": {"y": 1390},
     },
     "youtube": {
         "frame": {"top": 248, "bottom": 1525, "crop": HUD_CROP}, "bar": {"hidden": True},
@@ -52,8 +54,14 @@ PROFILES = {
         "badge": {"x": 80, "y": 1574, "size": 34, "max": 520, "h": 52, "align": "left"},
         "effect": {"x": 80, "y": 1632, "size": 28, "align": "left"},
         "howto": {"y": 1556, "size": 24}, "keys": {"x": 860, "y": 1605, "scale": 0.8, "align": "right"},
+        "follow": {"y": 1424},
     },
 }
+# The follow banner, on the bottom of the game frame: its box (y is its middle), the logo's height and middle, the
+# handle and the line on the logo's right, and the button on the right. Sizes in browser pixels.
+FOLLOW = {"left": 80, "right": 1000, "h": 128, "logo_x": 140, "logo_h": 94, "text_x": 190,
+          "handle": {"size": 60, "dy": -17}, "line": {"size": 24, "dy": 31, "spacing": 4},
+          "button": {"size": 34, "h": 66, "padding": 24, "inset": 22}}
 
 
 def fonts_ready(folder=FONTS_DIR):
@@ -131,6 +139,48 @@ class PlatformLayout(Layout):
         box = min(limit, round(self.width(place, label)) + 80)
         x = {"left": spec["x"] + box / 2, "center": spec["x"], "right": spec["x"] - box / 2}[spec.get("align", "center")]
         return {**place, "x": x, "y": spec["y"], "w": box, "h": spec.get("h", 84), "text_y": spec["y"] + lift * place["size"]}
+
+    def _at(self, font, text, size, x, y, align="center", spacing=0):
+        """A text of the given font role whose capitals are centred on y, at a size in browser pixels."""
+        scale, lift = self.metrics[font]
+        place = {"x": x, "an": ALIGN[align], "size": size * scale, "font": FONTS[font][0], "spacing": spacing}
+        place["y"] = y + lift * place["size"]
+        return place
+
+    def banner_top(self):
+        """The top of the follow banner's strip (its video, follow_banner.BANNER), or None on a platform without it."""
+        from follow_banner import STRIP_HEIGHT
+
+        spec = self.profile.get("follow") or {"hidden": True}
+        return None if spec.get("hidden") else round(spec["y"] - STRIP_HEIGHT / 2)
+
+    def follow(self):
+        """Where the follow banner's pieces go, as drawn into its video, or None on a platform without it."""
+        from follow_banner import BUTTON, BUTTON_DONE, HANDLE, LINE
+
+        spec = self.profile.get("follow") or {"hidden": True}
+        if spec.get("hidden"):
+            return None
+        y, layout = spec["y"], {**FOLLOW, **spec}
+        top, bottom = y - layout["h"] / 2, y + layout["h"] / 2
+        handle, line, button = layout["handle"], layout["line"], layout["button"]
+        label = self._at("small", BUTTON, button["size"], 0, y)
+        done = self._at("small", BUTTON_DONE, button["size"], 0, y)
+        # Wide enough for both labels, so that the button keeps its size when it is clicked.
+        width = max(self.width(label, BUTTON), self.width(done, BUTTON_DONE)) + 2 * button["padding"]
+        x = layout["right"] - button["inset"] - width / 2
+        # The handle shrinks to stay clear of the button.
+        room = x - width / 2 - button["inset"] - layout["text_x"]
+        size = handle["size"]
+        if (wide := self.width(self._at("big", HANDLE, size, 0, 0), HANDLE)) > room:
+            size *= room / wide
+        return {"left": layout["left"], "right": layout["right"], "top": top, "bottom": bottom,
+                "logo": {"x": layout["logo_x"], "h": layout["logo_h"]},
+                "handle": self._at("big", HANDLE, size, layout["text_x"], y + handle["dy"], "left"),
+                "line": self._at("small", LINE, line["size"], layout["text_x"] + 2, y + line["dy"], "left",
+                                 line.get("spacing", 0)),
+                "button": {"x": x, "y": y, "w": width, "h": button["h"], "label": {**label, "x": x},
+                           "done": {**done, "x": x}}}
 
     def keys(self, labels):
         spec = self.profile["keys"]

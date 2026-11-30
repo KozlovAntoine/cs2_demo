@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from enemy_pov import clip_povs
+from follow_banner import BANNER, DURATION as BANNER_SECONDS, banner_file
 from compilation_titles import FRAME_HEIGHT, FRAME_TOP, HEIGHT, WIDTH, titles
 from job_control import job_checkpoint
 from utility_video import run
@@ -19,6 +20,8 @@ FPS = 60
 TICK_RATE = 64
 FADE_SECONDS = 0.25
 MAX_CLIPS = 30
+# When the follow banner comes in the platform versions, in seconds from the start of the video.
+BANNER_AT = 3.0
 # Instagram's caption limit, the shortest of the three platforms.
 DESCRIPTION_MAX = 2200
 META_VERSION = 1
@@ -201,10 +204,11 @@ def freeze_card(card, at, hold):
     return card
 
 
-def render_segment(ffmpeg, ffprobe, item, index, total, work, layout=None, freeze=None):
+def render_segment(ffmpeg, ffprobe, item, index, total, work, layout=None, freeze=None, banner=None):
     """One clip with its titles. A platform layout moves the titles and the game frame, and brings its fonts,
     copied into the work folder as fonts/. freeze ({"lead", "hold", "zoom"}) stops the game just before the throw,
-    zoomed on the crosshair."""
+    zoomed on the crosshair. banner (video, start, top) lays the follow banner over the clip from start seconds into
+    it (before its start when negative), top pixels from the top. Returns the segment and its duration."""
     clip_file = Path(item["file"]).resolve()
     duration, audio = probe(ffprobe, clip_file)
     trim = []
@@ -296,9 +300,18 @@ def render_segment(ffmpeg, ffprobe, item, index, total, work, layout=None, freez
         # Fill the frame's height and crop the sides of the game.
         f"[fg]{front}[front]",
         f"[back][front]overlay=0:{frame_top},ass={script}{fonts},fade=t=in:st=0:d={FADE_SECONDS},"
-        f"fade=t=out:st={fade_out:.3f}:d={FADE_SECONDS},format=yuv420p[v]",
+        f"fade=t=out:st={fade_out:.3f}:d={FADE_SECONDS}[titled]",
         f"{audio_in},afade=t=in:st=0:d={FADE_SECONDS},afade=t=out:st={fade_out:.3f}:d={FADE_SECONDS}[a]",
     ]
+    if banner is not None and -BANNER_SECONDS < banner[1] < total_duration:
+        # Laid over the fades, so that it carries on unbroken when it spans the cut to the next clip.
+        video, start, top = banner
+        shift = f"setpts=PTS-STARTPTS+{start:.4f}/TB" if start >= 0 else f"trim=start={-start:.4f},setpts=PTS-STARTPTS"
+        graph += [f"[{inputs.count('-i')}:v]{shift}[banner]",
+                  f"[titled][banner]overlay=0:{top}:eof_action=pass,format=yuv420p[v]"]
+        inputs += ["-i", video]
+    else:
+        graph.append("[titled]format=yuv420p[v]")
     segment = work / f"segment-{index:02d}.mp4"
     run([ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *inputs,
          "-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]", "-t", f"{total_duration:.3f}",
@@ -306,7 +319,7 @@ def render_segment(ffmpeg, ffprobe, item, index, total, work, layout=None, freez
          "-movflags", "+faststart", segment.name], capture_output=True, encoding="utf-8", cwd=work)
     if not segment.is_file() or not segment.stat().st_size:
         raise ValueError(f"FFmpeg n’a pas livré le segment {index}.")
-    return segment
+    return segment, total_duration
 
 
 # The platform versions of a compilation, in its folder: "<compilation> TikTok.mp4" and so on.
@@ -393,6 +406,9 @@ def assemble_versions(output, ffmpeg, ffprobe, items, report, base, layouts):
     after the other (84 s against 64 s for three versions of two clips). Each version runs in a copy of the job's
     context, so that pausing, stopping and the job log reach it. Returns the videos in the order of layouts."""
 
+    # Drawn once, before the versions start side by side.
+    banner_file(ffmpeg)
+
     def version(layout):
         target = version_path(base, layout.name)
         assemble(output, ffmpeg, ffprobe, items, report, target, layout)
@@ -415,11 +431,16 @@ def assemble(output, ffmpeg, ffprobe, items, report, target, layout=None):
     freeze = FREEZE if layout is not None else None
     with tempfile.TemporaryDirectory(prefix=".compilation-", dir=output) as directory:
         work = Path(directory)
-        segments = []
+        top = layout.banner_top() if layout is not None and hasattr(layout, "banner_top") else None
+        segments, elapsed = [], 0.0
         for index, item in enumerate(items, 1):
             job_checkpoint()
             report(label, f"Clip {index}/{len(items)} · {item['clip'].get('player', '')} · {item['title']}")
-            segments.append(render_segment(ffmpeg, ffprobe, item, index, len(items), work, layout, freeze))
+            # The follow banner, BANNER_AT seconds into the video, over whichever clips it spans.
+            banner = (BANNER, BANNER_AT - elapsed, top) if top is not None and BANNER.is_file() else None
+            segment, duration = render_segment(ffmpeg, ffprobe, item, index, len(items), work, layout, freeze, banner)
+            segments.append(segment)
+            elapsed += duration
         report(label, "Assemblage des clips…")
         playlist = work / "segments.txt"
         playlist.write_text("".join(f"file '{segment.name}'\n" for segment in segments), encoding="utf-8")
