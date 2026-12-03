@@ -17,7 +17,6 @@ from pathlib import Path, PurePosixPath
 from capture_progress import CaptureProgress
 from clip_library import CATALOGUE_PREFIX, combo_references, record_throw_usage, throw_references
 from clip_thumbnails import create_thumbnails
-from cs2_crosshair import CROSSHAIR_COMMANDS, standard_crosshair
 from csdm_capture_pause import shorten_capture_pause
 from demo_imports import demo_fingerprint, read_demo_imports, record_demo_import
 from enemy_pov import assign_enemy_pov, clip_povs, recorded_parts
@@ -25,6 +24,7 @@ from favorite_throw_context import cache_context, extract_context
 from grenade_data import KINDS, UTILITY_KINDS, read_clips
 from job_control import JobCancelled, check_job_cancelled, current_control, job_checkpoint
 from job_log import current_job_log, log_command_output
+from recording_account import CAPTURE_COMMANDS, recording_settings, require_account
 from replay_library import replay_paths, save_replay_demo
 from round_replay import demo_header, write_round_replay
 from throw_groups import RADAR_GROUP_RADIUS, THROW_GROUP_SIZE_UNITS, group_throws
@@ -253,7 +253,7 @@ def team_plan(clip, tick_rate):
     return plan
 
 
-def create_video_job(demo, clips, tick_rate, job_folder, capture_height=720):
+def create_video_job(demo, clips, tick_rate, job_folder, capture_height=1080):
     job_folder.mkdir()
     render_folder = job_folder / "video"
     render_folder.mkdir()
@@ -292,8 +292,7 @@ def create_video_job(demo, clips, tick_rate, job_folder, capture_height=720):
                 f"mirv_script_exec globalThis.csUtilityVideo({sequence})",
                 "mirv_cmd clear",
                 "cl_demo_freecam 0",
-                # The same static green crosshair in every clip, whatever the player used.
-                *CROSSHAIR_COMMANDS,
+                *CAPTURE_COMMANDS,
             ]
             if camera and "fixed" in camera:
                 # A fixed camera from the first frame: free spectating hides the thrower's arms and HUD.
@@ -636,9 +635,9 @@ def record_video(installation, demo, config, before_capture, *, source=None):
             logger.error("Réponse de CS Demo Manager pour %s\n%s", demo.name, analysis.stdout)
         raise
     job_checkpoint()
+    require_account()
     before_capture()
-    # The crosshair settings of the capture are undone once CS2 has closed.
-    with standard_crosshair():
+    with recording_settings():
         csdm(installation, "video", "--config-file", config)
 
 
@@ -970,7 +969,7 @@ def export_demos(args, source, installation, out, work, update, on_import, on_pr
             if logger := current_job_log():
                 logger.warning("Touches tenues indisponibles pour %s", demo.name, exc_info=True)
         config, render_folder = create_video_job(demo, clips, tick_rate, work / f"map-{map_number}",
-                                                 getattr(args, "capture_height", 720))
+                                                 getattr(args, "capture_height", 1080))
         cancelled = False
         capture_failed = False
         missing = 0
@@ -1109,7 +1108,7 @@ def main():
     parser.add_argument("--mixed", action="store_true", dest="top_mixed",
                         help="Avec --top, prend au moins un lancer de chaque utilitaire")
     parser.add_argument("--enemy-pov", action="store_true", help="Termine chaque clip dans la vue de la victime")
-    parser.add_argument("--capture-height", type=int, choices=sorted(CAPTURE_SIZES), default=720,
+    parser.add_argument("--capture-height", type=int, choices=sorted(CAPTURE_SIZES), default=1080,
                         help="Hauteur de capture en pixels")
     parser.add_argument("--limit", type=int, help="Limite de lancers par carte pour un essai")
     selection = parser.add_mutually_exclusive_group()

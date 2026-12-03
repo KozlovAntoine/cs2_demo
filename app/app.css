@@ -236,3 +236,10 @@ iframe { height: 100%; }
   #queue-table tbody :is(th, td) { padding: 0; }
   .queue-source, .queue-state, .queue-actions { grid-column: 1 / -1; }
 }
+
+#steam-dialog { max-width: min(440px, 92vw); padding: 20px; border: 1px solid var(--edge); border-radius: 12px; background: var(--surface); color: var(--text); }
+#steam-dialog::backdrop { background: #050506c4; }
+#steam-dialog h2 { margin: 0; font-size: 16px; }
+#steam-dialog p { margin: 8px 0 0; color: var(--soft); }
+#steam-dialog .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+#steam-dialog .secondary { min-height: 34px; padding: 0 12px; }

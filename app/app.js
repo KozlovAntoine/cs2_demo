@@ -623,16 +623,33 @@ quit.addEventListener("click", async () => {
     }
 });
 
+const steamDialog = byId("steam-dialog");
+let steamNotice = false;
+
+// A capture waits while Steam is on another account than the recording one.
+function displaySteamNotice(notice) {
+    if (notice === steamNotice) return;
+    steamNotice = notice;
+    if (notice) steamDialog.showModal();
+    else steamDialog.close();
+}
+
+byId("steam-cancel").addEventListener("click", () => {
+    steamDialog.close();
+    byId("cancel-job").click();
+});
+
 async function poll() {
     if (closed) return;
     try {
-        const { job, selection, library } = await request("/api/status");
+        const { job, selection, library, steamAccount } = await request("/api/status");
         if (closed) return;
         const firstPoll = libraryAvailable === null;
         libraryAvailable = library === true;
         byId("library-notice").hidden = libraryAvailable;
         selectSource(selection);
         displayJob(job);
+        displaySteamNotice(steamAccount === true);
         if (job.state === "running" && !job.portrait && !job.compilation) awaitingJob = job.id;
         if (["complete", "error", "cancelled"].includes(job.state) && awaitingJob === job.id) {
             awaitingJob = null;

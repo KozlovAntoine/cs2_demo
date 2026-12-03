@@ -32,6 +32,7 @@ from compilation_library import (
     compilation_thumbnail, compilation_video, delete_compilation, list_compilations, post_text, record_upload,
     update_compilation,
 )
+import recording_account
 import youtube_publish
 from explorer_window import show_in_explorer
 from combo_analysis import analyze_combos
@@ -276,7 +277,7 @@ class App:
                 raise ValueError("Le nombre de clips du top doit être compris entre 1 et 100.")
             top_mixed = data.get("topMixed", False) is True and capture_mode == "top"
             enemy_pov = data.get("enemyPov", False)
-            capture_height = data.get("captureHeight", 720)
+            capture_height = data.get("captureHeight", 1080)
             if type(enemy_pov) is not bool or capture_height not in CAPTURE_SIZES:
                 raise ValueError("Options de capture invalides.")
             if score_threshold is not None and (capture_mode != "potential"
@@ -763,7 +764,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/status":
             with app.lock:
                 status = {"app": APP_ID, "library": True, "portrait": True, "cacheCleanup": True,
-                          "selection": app.selection, "job": app.job_status()}
+                          "selection": app.selection, "job": app.job_status(),
+                          "steamAccount": recording_account.notice}
             self.json_response(status)
         elif path == "/api/galleries":
             with app.lock:
