@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from clip_thumbnails import remove_thumbnail
 from grenade_data import UTILITY_KINDS
-from utility_combos import COMBO_KIND, is_combo
+from utility_combos import COMBO_KIND, is_combo, is_team_setup
 from throw_groups import RADAR_GROUP_RADIUS, THROW_GROUP_SIZE_UNITS, duplicate_links
 from throw_index import indexed_maps
 
@@ -61,6 +61,7 @@ def published_clips(match, *, combos=True):
 
 
 def playable_matches(folder, catalogue):
+    """The matches and clips the library shows. Team setups captured by older imports stay on disk, hidden."""
     try:
         with os.scandir(folder / "clips") as entries:
             videos = {os.path.normcase(entry.name) for entry in entries if entry.is_file()}
@@ -68,7 +69,7 @@ def playable_matches(folder, catalogue):
         return
     for match in catalogue["matches"]:
         clips = [clip for clip in published_clips(match)
-                 if os.path.normcase(clip["video"].removeprefix("clips/")) in videos]
+                 if not is_team_setup(clip) and os.path.normcase(clip["video"].removeprefix("clips/")) in videos]
         if clips:
             yield {**match, "clips": clips}
 

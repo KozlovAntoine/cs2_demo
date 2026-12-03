@@ -22,14 +22,14 @@ from clip_library import published_catalogues
 from compilation_capture import MissingDemos, demo_sources, library_entry, match_info, read_hq, same_throw, stage_demo
 from enemy_pov import clip_povs
 from replay_library import list_replays
-from utility_combos import COMBO_KIND, LAUNCH_TOLERANCE, is_combo
+from utility_combos import COMBO_KIND, LAUNCH_TOLERANCE, is_combo, is_team_setup
 
 
 SEARCHED_FILE = ".combos-searched.json"
 ENEMY_FILE = ".enemy-povs.json"
 # 1: the enemy POV rules of enemy_pov.py with the 1080p captures' HQ_VERSION 5.
 ENEMY_VERSION = 1
-# 2: the team grenade setups are looked for with the combos. A demo searched with older rules is searched again.
+# Raise it when the combo rules change: a demo searched with older rules is searched again.
 SEARCH_VERSION = 2
 
 
@@ -63,18 +63,18 @@ def mark_searched(output, map_name, demo):
 
 
 def library_combos(output):
-    """Every combo of the library: (map, demo, reference id, clip)."""
+    """Every combo the library shows: (map, demo, reference id, clip)."""
     for folder, _, data in published_catalogues(output):
         for match in data["matches"]:
             for clip in match["clips"]:
-                if is_combo(clip) and (folder / clip.get("video", "")).is_file():
+                if is_combo(clip) and not is_team_setup(clip) and (folder / clip.get("video", "")).is_file():
                     yield match["map"], match.get("demo"), f"{folder.name}/{Path(clip['video']).name}", clip
 
 
 def contains(combo, clip):
-    """True when the clip's throw is one of the combo's. A team setup's throws each name their thrower."""
+    """True when the clip's throw is one of the combo's."""
     return combo.get("round") == clip.get("round") and any(
-        throw.get("kind") == clip.get("kind") and throw.get("player", combo.get("player")) == clip.get("player")
+        throw.get("kind") == clip.get("kind") and combo.get("player") == clip.get("player")
         and abs(throw.get("launchTick", -10_000) - clip.get("launchTick", 10_000)) <= LAUNCH_TOLERANCE
         for throw in combo.get("throws") or [])
 

@@ -9,8 +9,8 @@ A combo is recorded in parts, in this order:
 The cameras never follow the grenades in flight. Each utility of a combo is also a normal throw: it is indexed,
 scored and captured as a clip of its own like any other throw.
 
-Team setups, HE grenades of several teammates landing together on an enemy, are combos too, of mode "team"
-(team_setups.py).
+Older imports also captured team setups, HE grenades of several teammates landing together on an enemy, as combos of
+mode "team". They are no longer looked for, and the library hides them.
 """
 
 import math
