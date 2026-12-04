@@ -54,6 +54,18 @@ CS2 Utilities is a local, browser-based application for turning Counter-Strike 2
 - Connect a YouTube channel and upload a compilation as a private Short from its history card; the Short's link is saved automatically. For TikTok and Instagram, **Publier ↗** copies the post text, opens the platform's upload page and shows the video in Explorer.
 - Write the post for TikTok, Instagram Reels and YouTube Shorts alongside the compilation: an English title line, one line per clip with its map, callout, utility and player, and hashtags. The text follows the list until it is edited, can be copied, and is saved as a `.txt` next to the video.
 
+## Guided montages
+
+- Make a 9:16 video with a voice-over on the **Montages** page, in seven guided steps: throws, filming, text, voice, pictures, effects and export. It runs on this computer and is separate from Compilations.
+- Start from an empty montage or a model. Three models come from published videos, and any montage can be saved as a new one. Replacing a throw changes its player, team, zone and keys in the texts, and marks the pictures to film again.
+- Film library throws again in CS2, with no HUD but the crosshair: the player's view, the utility in flight, the stance from several sides and the landing. A new angle can be set by its side, distance and height.
+- Time everything on the voice: one phrase is one shot, and effects hang on words. A recording (`.mp3`, or generated through the ElevenLabs API) is aligned word by word with faster-whisper, for the whole script or one phrase. A word can be moved by hand.
+- Edit on a timeline: reorder, cut, lengthen and delete shots. Set slow motion, zoom, a frame that follows the player and up to three stacked pictures.
+- Place effects on the picture: minimap, dashed path with a badge, keys, tags that follow the player, crosshair ring with a magnifier, frames, zones, numbers and steps.
+- Preview with the code that draws the export (`montages/stage.js`), see what each app hides, and get alerts for text that is too fast, effects out of the picture and missing pictures.
+- Comment on an element at a moment, copy the open comments for Claude, then validate each fix. Changes made by Claude (`montage_tool.py`) show in the open page.
+- Export each version with HyperFrames, with one post text per platform. Keep the views of published videos to compare the models.
+
 ## Utility combos
 
 - Detect combos while analysing each demo: one player throwing at least two smokes in a row from the same spot, with any flash, Molotov or HE thrown there in between (at most 5 s between throws, the thrower staying within less than 2 m of the first throw's spot, height included, at each throw and in between, read from the demo). Every combo is captured, without a score threshold; each of its utilities is also a normal throw. **Combos only** captures nothing else.
@@ -111,6 +123,6 @@ CS2 Utilities is a local, browser-based application for turning Counter-Strike 2
 ## Runtime requirements and configuration
 
 - Python 3.10 or later on Windows is required to run the local application. The default address is `http://127.0.0.1:38473`.
-- Clip generation requires CS Demo Manager, CS2, Steam, HLAE, and FFmpeg; 7-Zip is needed for RAR archives. The optional demo parser enables detected throw inputs and console commands.
+- Clip generation requires CS Demo Manager, CS2, Steam, HLAE, and FFmpeg; 7-Zip is needed for RAR archives. The **Montages** page also needs HyperFrames and faster-whisper (see the README). The optional demo parser enables detected throw inputs and console commands.
 - Command-line options allow a custom CS Demo Manager location, output directory, and server port.
 - The application can be stopped using **Quitter** in the interface or Ctrl+C in the terminal.

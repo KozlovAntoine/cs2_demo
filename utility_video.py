@@ -216,8 +216,15 @@ def sequence_parts(clips):
     return [(number, start, end) for number, clip in enumerate(clips, 1) for start, end in clip_parts(clip)]
 
 
+def follow_camera(throw, flight, yaw, end):
+    """The camera that follows a throw from its release."""
+    return {"launchTick": throw["launchTick"], "activationTick": throw["activationTick"], "endTick": end,
+            "cameraEndTick": end, "flight": flight, "impact": throw["impact"], "yaw": yaw}
+
+
 def combo_plan(clip, tick_rate):
-    """The sequences of a combo: the thrower's view without any camera, then each fixed landing camera."""
+    """The sequences of a combo: the thrower's view without any camera, then each fixed landing camera. A montage may
+    also follow the utility."""
     thrower = {"playerSteamId": clip["steamId"], "playerName": clip["player"]}
     cameras = clip["combo"]["cameras"]
     plan = []
@@ -228,6 +235,8 @@ def combo_plan(clip, tick_rate):
             view = cameras[part["camera"]]
             camera = {"fixed": {"x": view["position"][0], "y": view["position"][1], "z": view["position"][2],
                                 "pitch": view["pitch"], "yaw": view["yaw"], "fov": view["fov"]}}
+        elif part["name"] == "follow":
+            camera = follow_camera(clip, clip["flight"], clip["yaw"], span[1])
         plan.append((span, camera, [{**thrower, "tick": span[0] - tick_rate // 2}]))
     return plan
 
@@ -246,9 +255,7 @@ def team_plan(clip, tick_rate):
             throw = throws[part["throw"]]
             target = {"playerSteamId": throw["steamId"], "playerName": throw["player"]}
             if part["name"] == "follow":
-                camera = {"launchTick": throw["launchTick"], "activationTick": throw["activationTick"],
-                          "endTick": span[1], "cameraEndTick": span[1], "flight": clip["flight"],
-                          "impact": throw["impact"], "yaw": clip["yaw"]}
+                camera = follow_camera(throw, clip["flight"], clip["yaw"], span[1])
         plan.append((span, camera, [{**target, "tick": span[0] - tick_rate // 2}]))
     return plan
 

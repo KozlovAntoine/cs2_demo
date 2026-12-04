@@ -23,6 +23,7 @@ let galleryPath;
 let lastLibrarySearch = "";
 let lastPlayerSearch = "view=players";
 let lastReplaySearch = "view=replay";
+let lastMontageSearch = "view=montages";
 let openCalloutsAfterLoad = false;
 const ESTIMATED_SECONDS_PER_CLIP = 13;
 let estimatedJobId;
@@ -41,6 +42,7 @@ const loading = byId("app-loading");
 const loadingLabels = {
     "/library/index.html": "Chargement de la vidéothèque…", "/players/index.html": "Chargement des joueurs…",
     "/replay/index.html": "Chargement des replays…", "/compilations/index.html": "Chargement des compilations…",
+    "/montages/index.html": "Chargement des montages…",
 };
 // The library builds its catalogue on the first visit. Explain the wait only when it lasts.
 const slowLoadingTimer = setTimeout(() => { byId("loading-detail").hidden = false; }, 4000);
@@ -331,6 +333,7 @@ function route() {
     if (params.get("view") === "players") return "/players/index.html";
     if (params.get("view") === "replay") return "/replay/index.html";
     if (params.get("view") === "compilations") return "/compilations/index.html";
+    if (params.get("view") === "montages") return "/montages/index.html";
     const galleryId = params.get("gallery");
     const exportPath = galleryId && /^[\w-]+$/.test(galleryId) ? `/exports/${galleryId}/index.html` : null;
     if (["export", "galleries"].includes(params.get("view")) || (!exportPath && libraryAvailable === false)) return null;
@@ -358,6 +361,11 @@ window.utilityNavigation = {
         params.set("view", "replay");
         lastReplaySearch = params.toString();
         setAddress(lastReplaySearch, replace);
+    },
+    updateMontage(id) {
+        if (closed || route() !== "/montages/index.html") return;
+        lastMontageSearch = new URLSearchParams({ view: "montages", ...(id ? { montage: id } : {}) }).toString();
+        setAddress(lastMontageSearch);
     },
     openImport(mode) {
         importMode.value = mode === "replay" ? "replay" : "clips";
@@ -394,13 +402,15 @@ function renderRoute(focus = false, refresh = false) {
     const players = path === "/players/index.html";
     const replays = path === "/replay/index.html";
     const compilations = path === "/compilations/index.html";
+    const montages = path === "/montages/index.html";
     if (library) lastLibrarySearch = location.search.slice(1);
     if (players) lastPlayerSearch = location.search.slice(1);
     if (replays) lastReplaySearch = location.search.slice(1);
+    if (montages) lastMontageSearch = location.search.slice(1);
     gallery.title = players ? "Carte des positions des joueurs" : replays ? "Replays des rounds"
-        : compilations ? "Compilations 9:16" : "Radar et clips";
+        : compilations ? "Compilations 9:16" : montages ? "Montages" : "Radar et clips";
     byId("gallery-view").setAttribute("aria-label",
-        players ? "Positions des joueurs" : replays ? "Replays" : compilations ? "Compilations" : "Galerie de clips");
+        players ? "Positions des joueurs" : replays ? "Replays" : compilations ? "Compilations" : montages ? "Montages" : "Galerie de clips");
     if (galleryPath !== path || refresh) {
         galleryPath = path;
         if (!loading.classList.contains("is-done")) waitForFrame(loadingLabels[path] ?? "Chargement de la galerie…");
@@ -412,10 +422,12 @@ function renderRoute(focus = false, refresh = false) {
         gallery.contentWindow.restorePlayerAddress?.();
     } else if (replays) {
         gallery.contentWindow.restoreReplayAddress?.();
+    } else if (montages) {
+        gallery.contentWindow.restoreMontageAddress?.();
     }
     home.hidden = true;
     byId("gallery-view").hidden = false;
-    const section = players ? "players" : replays ? "replays" : compilations ? "compilations" : library ? "library" : "gallery";
+    const section = players ? "players" : replays ? "replays" : compilations ? "compilations" : montages ? "montages" : library ? "library" : "gallery";
     updateNavigation(section);
     if (focus) byId(`${section === "gallery" ? "library" : section}-link`).focus();
 }
@@ -455,13 +467,13 @@ function showHome(focus = true) {
 function updateNavigation(section) {
     document.body.dataset.view = section;
     const active = {library: "library-link", players: "players-link", replays: "replays-link",
-        compilations: "compilations-link", export: "back", galleries: "galleries-link", gallery: "galleries-link"}[section];
-    for (const id of ["library-link", "players-link", "replays-link", "compilations-link", "back", "galleries-link"]) {
+        compilations: "compilations-link", montages: "montages-link", export: "back", galleries: "galleries-link", gallery: "galleries-link"}[section];
+    for (const id of ["library-link", "players-link", "replays-link", "compilations-link", "montages-link", "back", "galleries-link"]) {
         if (id === active) byId(id).setAttribute("aria-current", "page");
         else byId(id).removeAttribute("aria-current");
     }
     byId("route-label").textContent = {library: "Vidéothèque", players: "Joueurs", replays: "Replays",
-        compilations: "Compilations", export: "Importation",
+        compilations: "Compilations", montages: "Montages", export: "Importation",
         galleries: "Galeries", gallery: "Galerie"}[section];
     byId("route-action").textContent = section === "export" ? "Ouvrir la vidéothèque" : "Importer une démo";
     byId("route-action").disabled = section === "export" && !libraryAvailable;
@@ -580,6 +592,10 @@ byId("replays-link").addEventListener("click", () => {
     renderRoute(true);
 });
 byId("compilations-link").addEventListener("click", () => window.utilityNavigation.openCompilations());
+byId("montages-link").addEventListener("click", () => {
+    setAddress(lastMontageSearch);
+    renderRoute(true);
+});
 byId("callouts-link").addEventListener("click", openCallouts);
 byId("galleries-link").addEventListener("click", () => {
     setAddress("view=galleries");
@@ -650,7 +666,7 @@ async function poll() {
         selectSource(selection);
         displayJob(job);
         displaySteamNotice(steamAccount === true);
-        if (job.state === "running" && !job.portrait && !job.compilation) awaitingJob = job.id;
+        if (job.state === "running" && !job.portrait && !job.compilation && !job.montage) awaitingJob = job.id;
         if (["complete", "error", "cancelled"].includes(job.state) && awaitingJob === job.id) {
             awaitingJob = null;
             if (job.state === "complete" && job.mode === "replay") {

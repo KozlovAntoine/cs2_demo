@@ -32,6 +32,7 @@ from compilation_library import (
     compilation_thumbnail, compilation_video, delete_compilation, list_compilations, post_text, record_upload,
     update_compilation,
 )
+import montage_routes
 import recording_account
 import youtube_publish
 from explorer_window import show_in_explorer
@@ -826,6 +827,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(HTTPStatus.NOT_FOUND)
             else:
                 self.send_file(file)
+        elif path.startswith(("/montages/", "/api/montages")):
+            try:
+                if not montage_routes.get(self, app, path, url.query):
+                    self.send_error(HTTPStatus.NOT_FOUND)
+            except (ValueError, OSError, subprocess.SubprocessError) as error:
+                self.json_response({"error": error_message(error)}, HTTPStatus.BAD_REQUEST)
         elif path == "/api/portrait":
             data = {key: values[0] for key, values in parse_qs(url.query).items()}
             try:
@@ -908,12 +915,22 @@ class Handler(BaseHTTPRequestHandler):
         app = self.server.app
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if self.headers.get_content_type() != "application/json" or not 0 < length <= 32768:
+            url = urlsplit(self.path)
+            if url.path == "/api/montages/voice":
+                if not 0 < length <= montage_routes.AUDIO_LIMIT:
+                    raise ValueError("Cet enregistrement est vide ou trop lourd.")
+                montage_routes.post_audio(self, app, url.query, self.rfile.read(length))
+                return
+            limit = montage_routes.JSON_LIMIT if url.path.startswith("/api/montages/") else 32768
+            if self.headers.get_content_type() != "application/json" or not 0 < length <= limit:
                 raise ValueError("Requête invalide.")
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict):
                 raise ValueError("Requête invalide.")
-            if self.path == "/api/select":
+            if url.path.startswith("/api/montages/"):
+                if not montage_routes.post(self, app, url.path, data):
+                    self.send_error(HTTPStatus.NOT_FOUND)
+            elif self.path == "/api/select":
                 self.json_response(app.select())
             elif self.path == "/api/generate":
                 self.json_response({"job": app.start(data)}, HTTPStatus.ACCEPTED)

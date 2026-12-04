@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Montages · Utilitaires CS2</title>
+  <link rel="stylesheet" href="/library/gallery.css">
+  <link rel="stylesheet" href="/montages/stage.css">
+  <link rel="stylesheet" href="/montages/montages.css">
+  <script defer src="/montages/gsap.min.js"></script>
+  <script defer src="/montages/stage.js"></script>
+  <script defer src="/montages/player.js"></script>
+  <script defer src="/montages/timeline.js"></script>
+  <script defer src="/montages/panels.js"></script>
+  <script defer src="/montages/montages.js"></script>
+</head>
+<body>
+  <main id="home" class="mtg-home" hidden>
+    <header><div>
+      <h1>Montages</h1>
+      <p class="mtg-muted">Vidéos 9:16 guidées : la voix donne le rythme, les images et les effets la suivent.</p>
+    </div></header>
+    <section class="panel mtg-block" aria-labelledby="new-title">
+      <h2 id="new-title">Nouveau montage</h2>
+      <form id="new-form" class="mtg-row">
+        <input id="new-name" class="mtg-input" type="text" maxlength="80" placeholder="Nom, par exemple : Reprise site A" aria-label="Nom du montage" required>
+        <button class="primary-button" type="submit">Créer</button>
+      </form>
+      <div id="models" class="mtg-cards" role="radiogroup" aria-label="Modèle de départ"></div>
+    </section>
+    <section aria-labelledby="montages-title">
+      <h2 id="montages-title">Mes montages</h2>
+      <div id="montages" class="mtg-cards"></div>
+    </section>
+    <section id="online" aria-labelledby="online-title" hidden>
+      <h2 id="online-title">Vidéos en ligne</h2>
+      <table id="online-table" class="mtg-table"></table>
+    </section>
+  </main>
+
+  <main id="editor" class="mtg-editor" hidden>
+    <header class="mtg-bar">
+      <button id="home-button" class="zone-button" type="button">← Montages</button>
+      <input id="name" class="mtg-input mtg-name" type="text" maxlength="80" aria-label="Nom du montage">
+      <span id="saved" class="mtg-muted" role="status"></span>
+      <span class="mtg-space"></span>
+      <button id="undo" class="zone-button" type="button" title="Annuler (Ctrl+Z)">↶ Annuler</button>
+      <button id="redo" class="zone-button" type="button" title="Rétablir (Ctrl+Y)">↷ Rétablir</button>
+      <button id="duplicate" class="zone-button" type="button">Dupliquer</button>
+      <button id="as-model" class="zone-button" type="button" title="Garde les plans, les textes et les effets pour de prochaines vidéos">Enregistrer comme modèle</button>
+    </header>
+    <div id="job" class="mtg-job" role="status" hidden></div>
+    <nav id="steps" class="mtg-steps" aria-label="Étapes"></nav>
+    <section id="panel" class="mtg-panel" aria-label="Réglages de l’étape"></section>
+    <section class="mtg-preview" aria-label="Aperçu">
+      <div id="screen" class="mtg-screen">
+        <div id="frame" class="mtg-frame">
+          <div id="pictures" class="mtg-pictures"></div>
+          <div id="stage" class="stage"></div>
+          <div id="hidden-areas" class="mtg-areas"></div>
+          <svg id="handles" class="mtg-handles" viewBox="0 0 1080 1920" aria-hidden="true"></svg>
+        </div>
+        <div id="empty-shot" class="mtg-empty" hidden>Ce plan n’a pas d’image.<button id="fill-shot" class="primary-button" type="button">Choisir une prise</button></div>
+      </div>
+      <p id="hint" class="mtg-hint" hidden></p>
+      <div class="mtg-transport">
+        <button id="previous" class="zone-button" type="button" title="Plan précédent" aria-label="Plan précédent">⏮</button>
+        <button id="play" class="primary-button" type="button" title="Lecture ou pause (Espace)">▶ Lire</button>
+        <button id="next" class="zone-button" type="button" title="Plan suivant" aria-label="Plan suivant">⏭</button>
+        <button id="loop" class="zone-button" type="button" title="À la fin, la vidéo repart du début" aria-pressed="false">⟳ Loop</button>
+        <span id="clock" class="mtg-clock"></span>
+        <label title="Montre ce que l’application cache sur le téléphone">Zones cachées
+          <select id="areas"><option value="">Non</option><option value="tiktok">TikTok</option><option value="instagram">Instagram</option><option value="youtube">YouTube</option></select></label>
+      </div>
+    </section>
+    <aside class="mtg-side" aria-label="Retours et alertes">
+      <div id="feedback"></div>
+      <div id="notes"></div>
+    </aside>
+    <section class="mtg-timeline" aria-label="Timeline">
+      <div class="mtg-timeline-bar">
+        <button id="split" class="zone-button mtg-small" type="button" title="Coupe le plan à l’endroit de la barre de lecture (C)">✂ Couper ici</button>
+        <button id="freeze" class="zone-button mtg-small" type="button" title="Arrête l’image ici pendant que la voix continue. La suite de la prise va dans un nouveau plan (F)">❄ Figer ici</button>
+        <button id="add-shot" class="zone-button mtg-small" type="button">＋ Plan</button>
+        <button id="remove-shot" class="zone-button mtg-small" type="button">Supprimer le plan</button>
+        <span class="mtg-muted">Glisse un plan pour le déplacer, ses bords pour changer son début ou sa fin, un mot pour corriger la synchro. Ctrl+C, Ctrl+V et Suppr : sur un plan ou un effet.</span>
+        <span class="mtg-space"></span>
+        <label>Zoom <input id="zoom" type="range" min="20" max="220" value="48"></label>
+      </div>
+      <div id="tracks" class="mtg-tracks"></div>
+    </section>
+  </main>
+  <dialog id="library" class="mtg-library" aria-labelledby="library-title"></dialog>
+  <p id="toast" class="mtg-toast" role="alert" hidden></p>
+</body>
+</html>

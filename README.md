@@ -20,6 +20,15 @@ Utilitaires CS2 transforme des démos GOTV `.dem` et des archives HLTV `.rar` en
    ```powershell
    python -m pip install --target .local/throw-parser demoparser2==0.42.2 pandas
    ```
+7. Pour la page **Montages**, installe [Node.js 22 ou plus récent](https://nodejs.org/), puis lance ces deux commandes depuis le dossier du projet. La première installe le rendu des textes et des effets, la seconde la synchro de la voix. Son modèle (environ 140 Mo) se télécharge à la première utilisation.
+
+   ```powershell
+   npm install --prefix .local/hyperframes hyperframes gsap
+   ```
+
+   ```powershell
+   python -m pip install --target .local/speech faster-whisper
+   ```
 
 ## Lancer le site
 
@@ -98,6 +107,20 @@ La page **Compilations** propose des **Suggestions** : des clips **Pour compilat
 Sur la page **Compilations**, un clic sur un clip de la nouvelle compilation ou d’une suggestion ouvre sa vidéo en premier plan. Les flèches ← → passent au clip précédent ou suivant de la même liste, et **Échap** ou un clic à côté ferme la vidéo. Le réglage **Début à 2 s** de la vidéothèque s’applique aussi.
 
 Les versions par plateforme reprennent les mises en page de l’éditeur (`platform_layouts.py`) : titres placés pour ne pas passer sous l’interface de TikTok, d’Instagram Reels ou de YouTube Shorts, jeu agrandi et rogné sous la barre de vie de CS2, polices Saira Condensed et Rajdhani (fichiers dans `fonts/`, licence OFL). **Générer les 3 versions** crée une vidéo par plateforme dans le dossier de la compilation : `<compilation> TikTok.mp4`, `… Instagram.mp4`, `… YouTube.mp4`. Les trois versions sont montées en même temps, ce qui va environ un quart plus vite qu’une par une. Sur chaque carte de l’historique, **Versions par plateforme** lit une version ou l’affiche dans l’Explorateur ; **Publier ↗** affiche la version de la plateforme, et l’envoi sur YouTube prend la version YouTube. Dans ces versions, le jeu se fige 0,65 s juste avant chaque lancer, zoomé deux fois sur le viseur, pour montrer la lineup ; sur un lancer sauté, il se fige juste avant le saut (pour les clips exportés avant le relevé des touches, l’équipe, le côté et l’appui sur le saut sont relus une fois dans la démo, puis gardés à côté de la capture 1080p ; sans démo, le saut est pris 0,15 s avant le lancer). Les titres continuent et le reste du clip est décalé d’autant. Les réglages sont dans `FREEZE` (`compilation_video.py`). Les compilations faites avant ont un bouton **Créer les 3 versions**, qui réutilise leurs clips 1080p sans relancer CS2. Supprimer une compilation supprime toutes ses vidéos.
+
+## Montages guidés
+
+La page **Montages** crée des vidéos 9:16 avec une voix off, des sous-titres et des effets. Elle est indépendante de **Compilations**. Choisis un modèle, donne un nom, puis suis les étapes :
+
+1. **Lancers** : prends-les dans la vidéothèque. Le joueur, la zone et les touches se remplissent tout seuls.
+2. **Tournage** : CS2 filme la vue du joueur, le suivi de l’utilitaire en vol, le placement du joueur et le résultat, sans interface sauf le viseur. Ferme FACEIT avant. **Ajouter au montage** place une prise dans la timeline.
+3. **Texte** : une phrase fait un plan. Clique sur un mot pour le colorer, ou entre deux mots pour couper le sous-titre.
+4. **Voix** : copie le texte pour ElevenLabs et dépose le `.mp3`, ou enregistre ta clé API pour générer la voix d’un clic. La clé reste dans `.local/elevenlabs/`. Chaque mot est retrouvé sur ton PC, et les plans se calent dessus.
+5. **Images** : choisis la prise, glisse l’image pour la cadrer, règle le ralenti et le zoom. **Figer ici**, sous l’aperçu, arrête l’image pendant que la voix finit sa phrase et met la suite dans un nouveau plan.
+6. **Effets** : ajoute une mini-carte, des pointillés, des touches, une loupe… puis glisse-les sur l’image.
+7. **Export** : la vidéo est prête en 2 minutes environ, avec un texte par plateforme.
+
+Tout est enregistré au fur et à mesure dans `exports/montages/`, et **Ctrl+Z** annule. **Enregistrer comme modèle** garde un montage comme point de départ. Dans **Retours**, clique sur un élément et écris ton commentaire : **Copier** prépare la liste à coller dans le chat de Claude. Le skill `.claude/skills/montage` et `montage_tool.py` lui permettent de modifier le même montage.
 
 ## Combos d’utilitaires
 
