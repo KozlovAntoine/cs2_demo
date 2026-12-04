@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "HLTV Demo Button",
+  "version": "1.0.0",
+  "description": "Ajoute un bouton de téléchargement de démo sur chaque ligne des résultats HLTV.",
+  "content_scripts": [
+    {
+      "matches": ["https://www.hltv.org/results*"],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

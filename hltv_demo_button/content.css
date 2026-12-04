@@ -1,0 +1,56 @@
+.hdb-cell {
+  width: 44px;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.hdb-wrap {
+  position: relative;
+  display: inline-block;
+}
+
+.hdb-badge {
+  position: absolute;
+  top: -6px;
+  right: -8px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  box-sizing: border-box;
+  border-radius: 7px;
+  background: #3a9a3a;
+  color: #fff;
+  font-size: 10px;
+  font-weight: bold;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.hdb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid #b9c3cf;
+  border-radius: 4px;
+  background: #fff;
+  color: #2d6da3;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.hdb-btn:hover {
+  background: #2d6da3;
+  border-color: #2d6da3;
+  color: #fff;
+}
+
+.hdb-btn[data-state="queued"] { color: #d08a00; border-color: #d08a00; }
+.hdb-btn[data-state="loading"] { cursor: wait; opacity: 0.6; }
+.hdb-btn[data-state="done"] { color: #3a9a3a; border-color: #3a9a3a; }
+.hdb-btn[data-state="none"] { color: #999; border-color: #ddd; cursor: default; }
+.hdb-btn[data-state="error"] { color: #c0392b; border-color: #c0392b; }
