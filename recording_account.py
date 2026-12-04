@@ -4,6 +4,7 @@ CS Demo Manager starts CS2 on its own config folder, filled from the recording a
 still save that folder's settings to the connected account's Steam Cloud when it closes: HLAE blocks it.
 """
 
+import ctypes
 import json
 import re
 import shutil
@@ -11,6 +12,8 @@ import subprocess
 import time
 import winreg
 from contextlib import contextmanager
+from ctypes import wintypes
+from datetime import datetime
 from pathlib import Path
 
 from job_control import check_job_cancelled, current_control
@@ -20,6 +23,10 @@ from job_control import check_job_cancelled, current_control
 ACCOUNT_NAME = "hyperloop2018"
 ACCOUNT_ID = 886145141
 STEAM_KEY = r"Software\Valve\Steam"
+ACTIVE_PROCESS_KEY = STEAM_KEY + r"\ActiveProcess"
+LOG_ON = re.compile(r"LogOnResponse\(\) : \[U:1:(\d+)\] 'OK'")
+# SetSteamID comes when Steam starts, drops its account or is about to log on to one.
+LOG_OFF = re.compile(r"LogOff\(\)|RecvMsgClientLoggedOff\(|SetSteamID\(")
 CAPTURE_CONFIG = Path.home() / ".csdm" / "cfg" / "cfg"
 CSDM_SETTINGS = Path.home() / ".csdm" / "settings.json"
 # CS Demo Manager gives this option to HLAE's launcher, where it does nothing: HLAE reads it in CS2's own options.
@@ -53,18 +60,68 @@ def steam_value(name, key=STEAM_KEY):
         return None
 
 
-def process_running(name):
+def process_ids(name):
     try:
         # tasklist writes in the console's code page: undecodable bytes must not hide the process.
         result = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {name}", "/NH"], capture_output=True, text=True,
                                 errors="replace", timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
     except (OSError, subprocess.SubprocessError):
-        return False
-    return name in (result.stdout or "").lower()
+        return []
+    return [int(pid) for pid in re.findall(rf"^{re.escape(name)}\s+(\d+)", result.stdout or "", re.M | re.I)]
+
+
+def process_running(name):
+    return bool(process_ids(name))
+
+
+def process_start(pid):
+    """When the process started, in local time, or None if it is gone."""
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return None
+    try:
+        created, *others = (wintypes.FILETIME() for _ in range(4))
+        if not kernel.GetProcessTimes(handle, created, *others):
+            return None
+    finally:
+        kernel.CloseHandle(handle)
+    # FILETIME counts 100 ns steps from 1601.
+    return datetime.fromtimestamp(((created.dwHighDateTime << 32) + created.dwLowDateTime) / 1e7 - 11644473600)
+
+
+def logged_account(since):
+    """The account Steam's own log shows as logged on, from the lines written after that time."""
+    try:
+        log = Path(steam_value("SteamPath") or "", "logs", "connection_log.txt").read_text(encoding="utf-8",
+                                                                                           errors="replace")
+    except OSError:
+        return None
+    # The log's times have no fraction of a second.
+    since = since.strftime("[%Y-%m-%d %H:%M:%S]")
+    account = None
+    for line in log.splitlines():
+        if line[:len(since)] < since:
+            continue
+        if logged_on := LOG_ON.search(line):
+            account = int(logged_on[1])
+        elif LOG_OFF.search(line):
+            account = None
+    return account
 
 
 def account_connected():
-    return steam_value("ActiveUser", STEAM_KEY + r"\ActiveProcess") == ACCOUNT_ID and process_running("steam.exe")
+    running = process_ids("steam.exe")
+    if not running:
+        return False
+    if steam_value("pid", ACTIVE_PROCESS_KEY) in running:
+        return steam_value("ActiveUser", ACTIVE_PROCESS_KEY) == ACCOUNT_ID
+    # Steam doesn't always update these values when it starts: they can be an earlier launch's.
+    starts = [start for start in map(process_start, running) if start]
+    return bool(starts) and logged_account(min(starts)) == ACCOUNT_ID
 
 
 def wait_until(condition, timeout):
