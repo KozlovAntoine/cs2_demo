@@ -33,6 +33,15 @@ Montage : fallen-mirage, version 3
 7. Hang the effects on words (`{"word": 3}`), so that a new recording moves them.
 8. `frame ID SECONDS picture.png` gives the 1080 × 1920 picture to read where an effect goes: x and y are its middle, except for a `box` (its top left corner).
 
+## Freezes
+
+Freeze the picture only while the viewer reads an exact mark: where to stand, what to line up with, where to aim. Everything else keeps moving until the next shot: the hook, the flight, the throw, the result and the end.
+
+- A video that is shorter than its shot freezes on its last picture. Set `out` well after the need, because the real voice changes how long the shots last.
+- When the video has nothing more to show, start it earlier, slow it down (`speed`) or use another take.
+- For the throw itself, use the `follow` take: it starts in the player's view, then flies with the grenade. The `pov` take turns away right after the throw.
+- Once the real voice is in, check each shot again: the page marks the frozen part with ❄. `show` only warns above 2.5 s.
+
 ## Checking
 
 - Open the page in the built-in browser with the `utilitaires-cs2-test` server, at `http://127.0.0.1:38474/montages/index.html?montage=ID` (not localhost). In the console, `seek(8.9)` shows a moment. A hidden pane stops the playback, not `seek`.
