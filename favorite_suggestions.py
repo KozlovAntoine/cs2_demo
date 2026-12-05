@@ -10,6 +10,7 @@ from uuid import uuid4
 from clip_library import FAVORITE_SUGGESTIONS, library_catalogue
 from favorite_throw_context import CONTEXT_FOLDER, READABLE_VERSIONS
 from grenade_data import UTILITY_KINDS
+from map_geometry import load_geometry
 
 try:
     import numpy as np
@@ -21,6 +22,13 @@ except ModuleNotFoundError:
 
 SUGGESTION_RATE = 0.35
 CAPTURE_TARGET_RECALL = 0.90
+# Starred utility almost always lands where its thrower cannot see: 99 % of the starred smokes, 95 % of the
+# molotovs and 94 % of the HE, against 78 %, 79 % and 67 % of the throws watched without a star. A throw whose
+# landing is in sight keeps a small share of its score. Flashes are left alone: the rule lost starred ones.
+HIDDEN_LANDING_KINDS = ("smoke", "molo", "he")
+VISIBLE_LANDING_FACTOR = 0.05
+EYE_HEIGHT = 64
+SIGHT_CHUNK = 256
 
 
 @dataclass
@@ -61,6 +69,31 @@ def read_throws(output):
             demo = Path(clip["source"]).stem.casefold()
             throws.append(Throw(match["map"], clip, context_by_demo.get(demo, {}).get(key, {})))
     return sorted(throws, key=lambda throw: throw.key)
+
+
+def visible_landings(throws, output):
+    """For each throw, True when the thrower's eyes see the spot the utility goes off (only for the kinds of
+    HIDDEN_LANDING_KINDS, on maps whose geometry can be read)."""
+    visible = np.zeros(len(throws), dtype=bool)
+    by_map = defaultdict(list)
+    for index, throw in enumerate(throws):
+        if throw.clip["kind"] in HIDDEN_LANDING_KINDS:
+            by_map[throw.map_name].append(index)
+    for map_name, indices in by_map.items():
+        geometry = load_geometry(map_name, output)
+        if geometry is None:
+            continue
+        for start in range(0, len(indices), SIGHT_CHUNK):
+            chunk = indices[start:start + SIGHT_CHUNK]
+            eyes = np.array([throws[index].clip["launch"] for index in chunk], dtype=np.float64) + (0, 0, EYE_HEIGHT)
+            # Just above the floor: smokes and molotovs go off on it.
+            spots = np.array([throws[index].clip["impact"] for index in chunk], dtype=np.float64) + (0, 0, 30)
+            visible[chunk] = geometry.clear(eyes, spots, margin_start=8, margin_end=8)
+    return visible
+
+
+def sight_factors(visible):
+    return np.where(visible, VISIBLE_LANDING_FACTOR, 1.0)
 
 
 def bounded(value, scale):
@@ -183,6 +216,7 @@ class CaptureRanker:
     threshold: float
     favorites: int
     recovered: int
+    output: Path
 
     def scores(self, candidates):
         if not candidates:
@@ -192,7 +226,8 @@ class CaptureRanker:
         similarity = geometry_similarity([*self.references, *candidates], np.arange(first))[first:]
         base = sigmoid(matrix @ self.coefficients)
         adjustment = (similarity @ self.residual) / (3 + similarity @ self.weights)
-        return np.clip(base + adjustment, 0.001, 0.999)
+        scores = np.clip(base + adjustment, 0.001, 0.999)
+        return scores * sight_factors(visible_landings(candidates, self.output))
 
 
 def train_capture_ranker(output, threshold=None):
@@ -218,6 +253,7 @@ def train_capture_ranker(output, threshold=None):
         training = weights.copy()
         training[test] = 0
         validation[test] = predictions(matrix, similarity, reviewed, labels, training)[np.array(test) + size]
+    validation *= sight_factors(visible_landings(references, output))
     favorite_scores = np.sort(validation[labels[:size] == 1])
     if threshold is None:
         wanted = math.ceil(CAPTURE_TARGET_RECALL * len(favorite_scores))
@@ -226,7 +262,7 @@ def train_capture_ranker(output, threshold=None):
     coefficients = fit_favorite_model(matrix[:size], labels[:size], weights[:size])
     residual = (labels[:size] - sigmoid(matrix[:size] @ coefficients)) * weights[:size]
     return CaptureRanker(references, columns, coefficients, residual, weights[:size], threshold,
-                         positive_count, int(np.count_nonzero(favorite_scores > threshold)))
+                         positive_count, int(np.count_nonzero(favorite_scores > threshold)), output)
 
 
 def top_indices(scores, groups, rate):
@@ -240,14 +276,15 @@ def evaluate(scores, labels, groups, rate):
     return len(picks), hits, hits / len(picks), hits / labels.sum()
 
 
-def rank_throws(throws, rate):
+def rank_throws(throws, rate, output):
     labels, weights = np.array([throw.label for throw in throws], dtype="float32").T
     reviewed = np.flatnonzero(weights)
     if sum(labels) < 5 or len(reviewed) - sum(labels) < 5:
         raise ValueError("Il faut au moins 5 favoris et 5 clips vus ou écartés.")
     matrix = feature_matrix(throws)
     similarity = geometry_similarity(throws, reviewed)
-    scores = predictions(matrix, similarity, reviewed, labels, weights)
+    sight = sight_factors(visible_landings(throws, output))
+    scores = predictions(matrix, similarity, reviewed, labels, weights) * sight
     by_demo = defaultdict(list)
     by_map = defaultdict(list)
     for index in reviewed:
@@ -263,7 +300,7 @@ def rank_throws(throws, rate):
     for test in by_demo.values():
         training_weights = weights.copy()
         training_weights[test] = 0
-        validation[test] = predictions(matrix, similarity, reviewed, labels, training_weights)[test]
+        validation[test] = (predictions(matrix, similarity, reviewed, labels, training_weights) * sight)[test]
         seen = defaultdict(list)
         for index in np.flatnonzero(training_weights):
             seen[throws[index].clip["kind"]].append(index)
@@ -280,7 +317,7 @@ def rank_throws(throws, rate):
         for test in by_map.values():
             training_weights = weights.copy()
             training_weights[test] = 0
-            validation[test] = predictions(matrix, similarity, reviewed, labels, training_weights)[test]
+            validation[test] = (predictions(matrix, similarity, reviewed, labels, training_weights) * sight)[test]
         count, hits, precision, recall = evaluate(validation, labels, by_map.values(), rate)
         print(f"Classement sur cartes laissées de côté · {hits}/{count} favoris en tête "
               f"({precision:.1%}) · {recall:.1%} des favoris retrouvés")
@@ -322,7 +359,7 @@ def main():
     if not throws:
         parser.error("Aucun clip dans la vidéothèque.")
     try:
-        scores = rank_throws(throws, args.rate)
+        scores = rank_throws(throws, args.rate, output)
     except ValueError as error:
         parser.error(str(error))
     save_suggestions(output, throws, scores, args.rate)
