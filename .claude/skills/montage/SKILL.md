@@ -29,7 +29,7 @@ Montage : fallen-mirage, version 3
 3. `throw` puts the throws in, with `--index` to replace the model's. Names and zones are replaced in the texts.
 4. `film ID 0 pov follow place result --replace` opens CS2 without HUD but the crosshair. Steam must be on the recording account: the user picks it, never restart or switch Steam. FACEIT must be closed (`tasklist`).
 5. Write the texts, one phrase per shot: `*` before a coloured word, `|` between two captions. Start with what the throw gives in the game, at a calm pace. English, no whoosh.
-6. `voice ID` reads the script with a temporary Windows voice. The user makes the real one in the page, by ElevenLabs or with an .mp3. Never ask for their API key.
+6. `voice ID` reads the script with a temporary Windows voice. The user makes the real one in the page with one button, "Générer la voix": VoiceStudio reads it on this PC (montage_voicestudio.py, started in the background when closed), or they drop an .mp3.
 7. Hang the effects on words (`{"word": 3}`), so that a new recording moves them.
 8. `frame ID SECONDS picture.png` gives the 1080 × 1920 picture to read where an effect goes: x and y are its middle, except for a `box` (its top left corner).
 

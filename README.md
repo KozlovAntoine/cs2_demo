@@ -115,7 +115,7 @@ La page **Montages** crée des vidéos 9:16 avec une voix off, des sous-titres e
 1. **Lancers** : prends-les dans la vidéothèque. Le joueur, la zone et les touches se remplissent tout seuls.
 2. **Tournage** : CS2 filme la vue du joueur, le suivi de l’utilitaire en vol, le placement du joueur et le résultat, sans interface sauf le viseur. Ferme FACEIT avant. **Ajouter au montage** place une prise dans la timeline.
 3. **Texte** : une phrase fait un plan. Clique sur un mot pour le colorer, ou entre deux mots pour couper le sous-titre.
-4. **Voix** : copie le texte pour ElevenLabs et dépose le `.mp3`, ou enregistre ta clé API pour générer la voix d’un clic. La clé reste dans `.local/elevenlabs/`. Chaque mot est retrouvé sur ton PC, et les plans se calent dessus.
+4. **Voix** : clique sur « Générer la voix » : VoiceStudio la lit sur ton PC (il démarre tout seul s’il est fermé) et remplace l’ancienne. Ou dépose ton propre `.mp3`. Si tu changes un texte, une alerte te dit de régénérer. Chaque mot est retrouvé sur ton PC, et les plans se calent dessus.
 5. **Images** : choisis la prise, glisse l’image pour la cadrer, règle le ralenti et le zoom. **Figer ici**, sous l’aperçu, arrête l’image pendant que la voix finit sa phrase et met la suite dans un nouveau plan.
 6. **Effets** : ajoute une mini-carte, des pointillés, des touches, une loupe… puis glisse-les sur l’image.
 7. **Export** : la vidéo est prête en 2 minutes environ, avec un texte par plateforme.

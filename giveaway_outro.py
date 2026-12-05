@@ -23,7 +23,7 @@ GIVEAWAY = {
     "video": ROOT / ".local" / "giveaway" / "inspect.mp4",
     # The part of the recording that shows one whole inspect, in seconds, then how long its last frame holds.
     "start": 0.1, "end": 5.8, "hold": 0.7,
-    # The voice over (ElevenLabs), from voice_at seconds into the card; the game drops to game_under while it speaks.
+    # The voice over (the recorded .mp3), from voice_at seconds into the card; the game drops to game_under while it speaks.
     "voice": ROOT / ".local" / "giveaway" / "voice.mp3", "voice_at": 0.15, "voice_volume": 0.6, "game_under": 0.35,
     # Compilations rendered inside this window end with the card (local time).
     "from": datetime(2026, 11, 30), "until": datetime(2026, 12, 30, 23, 59, 59),

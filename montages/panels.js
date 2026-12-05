@@ -234,21 +234,11 @@ function textPanel() {
 
 /* 4. Voice */
 
-const voices = { shots: "", list: null, ready: null, chosen: localStorage.getItem("montage-voice") || "" };
-
-async function readVoices() {
-    voices.ready = false;
-    const data = await attempt(() => request("/elevenlabs?voices"));
-    if (!data) return;
-    Object.assign(voices, { ready: data.ready, list: data.voices });
-    if (!data.voices.some((voice) => voice.id === voices.chosen)) voices.chosen = data.voices[0]?.id ?? "";
-    drawSide();
-}
+const voices = { shots: "" };
 
 function voicePanel() {
     const { project, plan } = editor, running = editor.busy, spokenShots = plan.shots.filter((shot) => shot.words.length);
     if (!spokenShots.length) return [help("Écris d’abord le texte à l’étape 3.")];
-    if (voices.ready === null) readVoices();
     if (!spokenShots.some((shot) => shot.id === voices.shots)) voices.shots = "";
     const shots = voices.shots ? [voices.shots] : null;
     const text = voices.shots ? spokenShots.find((shot) => shot.id === voices.shots).words.map((word) => word.text).join(" ") : editor.script;
@@ -257,18 +247,19 @@ function voicePanel() {
     const drop = button("Dépose ton .mp3 ici, ou clique pour le choisir", () => file.click(), "mtg-drop", { disabled: running,
         ondragover: (event) => { event.preventDefault(); drop.classList.add("over"); }, ondragleave: () => drop.classList.remove("over"),
         ondrop: (event) => { event.preventDefault(); drop.classList.remove("over"); send(event.dataTransfer.files[0]); } });
-    const key = node("input", { class: "mtg-input", type: "password", autocomplete: "off", placeholder: "Ta clé API ElevenLabs", "aria-label": "Clé API ElevenLabs", data: { key: "elevenlabs" } });
-    return [help("Les plans et les effets se calent tout seuls sur la voix. Un mot mal calé se corrige dans la timeline, avec la souris."),
-        field("Enregistrer", picker("voice-shots", voices.shots, [["", "Tout le texte"], ...spokenShots.map((shot) => [shot.id, `Seulement ${shot.id} : ${shot.words.slice(0, 5).map((word) => word.text).join(" ")}`])],
+    // A shot whose text changed since its voice, or that has none yet: the voice must be made again.
+    const changed = spokenShots.filter((shot) => shot.voice && !shot.exact).map((shot) => shot.id);
+    const missing = spokenShots.filter((shot) => !shot.voice || shot.voice.startsWith("guide")).map((shot) => shot.id);
+    const done = spokenShots.some((shot) => isSaid(shot));
+    return [help("Un clic : la voix lit tout le texte, puis les plans et les effets se calent dessus. Une nouvelle voix remplace l’ancienne."),
+        changed.length > 0 && node("p", { class: "mtg-warning warning" }, `⚠ Le texte a changé depuis la voix : ${changed.join(", ")}. Régénère la voix.`),
+        field("Voix de", picker("voice-shots", voices.shots, [["", "Tout le texte"], ...spokenShots.map((shot) => [shot.id, `Seulement ${shot.id} : ${shot.words.slice(0, 5).map((word) => word.text).join(" ")}`])],
             (value) => { voices.shots = value; drawSide(); })),
-        node("div", { class: "mtg-item" }, node("b", {}, "Avec un fichier .mp3"), node("p", { class: "mtg-script" }, text), button("Copier le texte pour ElevenLabs", () => copy(text, "Texte copié.")), drop, file),
-        node("div", { class: "mtg-item" }, node("b", {}, "Automatique, avec ElevenLabs"),
-            voices.ready ? [field("Voix", picker("voice", voices.chosen, voices.list.map((voice) => [voice.id, voice.name]), (value) => { voices.chosen = value; localStorage.setItem("montage-voice", value); })),
-                node("small", {}, `Coûte ${text.length} crédits ElevenLabs.`),
-                button("Générer la voix", () => attempt(() => request("/speak", { id: project.id, shots, voice: voices.chosen })), "primary-button", { disabled: running || !voices.chosen })]
-                : [node("small", {}, "La clé reste sur ton PC, dans le dossier du site."), key, button("Enregistrer la clé", async () => {
-                    if (await attempt(() => request("/elevenlabs", { key: key.value }))) { voices.ready = null; drawSide(); }
-                })]),
+        node("div", { class: "mtg-item" }, node("b", {}, "Ta voix, avec VoiceStudio"),
+            node("small", {}, "Gratuit, sur ton PC. VoiceStudio démarre tout seul s’il est fermé : compte une minute de plus."),
+            button(done && !voices.shots ? "Régénérer toute la voix" : "Générer la voix", () => attempt(() => request("/speak", { id: project.id, shots })), "primary-button", { disabled: running }),
+            !voices.shots && missing.length > 0 && done && node("small", {}, `Sans voix pour l’instant : ${missing.join(", ")}.`)),
+        node("div", { class: "mtg-item" }, node("b", {}, "Avec ton propre enregistrement"), node("p", { class: "mtg-script" }, text), button("Copier le texte", () => copy(text, "Texte copié.")), drop, file),
         node("div", { class: "mtg-item" }, node("b", {}, "Voix provisoire"), node("small", {}, "La voix de Windows lit le texte, pour régler le montage en attendant."),
             button("Lire avec Windows", () => attempt(() => request("/guide", { id: project.id, shots })), "zone-button mtg-small", { disabled: running }))];
 }

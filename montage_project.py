@@ -478,8 +478,6 @@ def posts(project):
     throws = project["throws"]
     maps = list(dict.fromkeys(throw["map"].split("_")[-1] for throw in throws))
     title = next((plain(shot["text"]).rstrip(" .") for shot in project["shots"] if plain(shot["text"])), project["name"])
-    recorded = any((shot.get("voice") or {}).get("track", "guide").startswith("voix") for shot in project["shots"])
-    title += " (voice: elevenlabs.io)" if recorded else ""
     credits = list(dict.fromkeys(", ".join(filter(None, (throw["player"], throw.get("team")))) for throw in throws if throw["player"]))
     body = ["Save this for your next match", "Which spot should I do next? Comment the map"]
     body += ["", "Utility from:", *credits] if credits else []

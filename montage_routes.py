@@ -4,7 +4,7 @@ import tempfile
 from pathlib import Path
 from urllib.parse import parse_qs
 
-import montage_elevenlabs
+import montage_voicestudio
 from clip_library import library_catalogue
 from clip_thumbnails import THUMBNAIL_FOLDER
 from explorer_window import show_in_explorer
@@ -76,9 +76,6 @@ def get(handler, app, path, query):
         handler.json_response({"rev": project["rev"], "job": status["job"], "busy": status["busy"]})
     elif path == "/api/montages/library":
         handler.json_response(library_throws(app.output, values.get("map", ""), values.get("q", "")), allow_gzip=True)
-    elif path == "/api/montages/elevenlabs":
-        ready = montage_elevenlabs.key() is not None
-        handler.json_response({"ready": ready, "voices": montage_elevenlabs.voices() if ready and "voices" in values else []})
     elif path.startswith("/montages/files/"):
         project_id, _, name = path.removeprefix("/montages/files/").partition("/")
         file = project_file(app.output, project_id, name)
@@ -108,7 +105,8 @@ def changed(app, project_id, change):
 
 
 def keep_voice(app, project_id, worked):
-    """Gives the voice found for each shot to the project as it is now."""
+    """Gives the voice found for each shot to the project as it is now, then deletes the recordings no shot uses any
+    more: a new voice replaces the old one."""
     voices = {shot["id"]: shot.get("voice") for shot in worked["shots"] if shot.get("voice")}
 
     def change(project):
@@ -116,7 +114,11 @@ def keep_voice(app, project_id, worked):
             voice = voices.get(shot["id"])
             if voice and [spoken(word) for word in voice["said"]] == [spoken(word["text"]) for word in parse_text(shot["text"])]:
                 shot["voice"] = voice
-    changed(app, project_id, change)
+    project, _ = changed(app, project_id, change)
+    used = {(shot.get("voice") or {}).get("track") for shot in project["shots"]}
+    for file in (project_folder(app.output, project_id) / "voice").glob("*.wav"):
+        if file.name not in used:
+            file.unlink(missing_ok=True)
 
 
 def start(app, project_id, task, description, work):
@@ -139,15 +141,13 @@ def start_voice(app, project_id, shots, source, task):
     return start(app, project_id, task, f"Voix · {project['name']}", work)
 
 
-def elevenlabs_voice(voice):
-    def source(folder, project, shots, report):
-        chosen = {**project, "shots": [shot for shot in project["shots"] if not shots or shot["id"] in shots]}
-        with tempfile.TemporaryDirectory(prefix="montage-voice-") as directory:
-            target = Path(directory) / "voice.mp3"
-            report("Voix", "ElevenLabs lit le texte…")
-            montage_elevenlabs.speak(script(chosen), voice, target)
-            return import_voice(folder, project, target, shots=shots, report=report)
-    return source
+def studio_voice(folder, project, shots, report):
+    """The voice of the shots (all of them by default), read by VoiceStudio."""
+    chosen = {**project, "shots": [shot for shot in project["shots"] if not shots or shot["id"] in shots]}
+    with tempfile.TemporaryDirectory(prefix="montage-voice-") as directory:
+        target = Path(directory) / "voice.wav"
+        montage_voicestudio.speak(script(chosen), target, report)
+        return import_voice(folder, project, target, shots=shots, report=report)
 
 
 def post(handler, app, path, data):
@@ -189,12 +189,7 @@ def post(handler, app, path, data):
         source = lambda folder, project, shots, report: guide_voice(folder, project, shots=shots, report=report)
         handler.json_response({"job": start_voice(app, project_id, data.get("shots"), source, "voice")}, 202)
     elif path == "/api/montages/speak":
-        if not isinstance(data.get("voice"), str):
-            raise ValueError("Choisis une voix.")
-        handler.json_response({"job": start_voice(app, project_id, data.get("shots"), elevenlabs_voice(data["voice"]), "voice")}, 202)
-    elif path == "/api/montages/elevenlabs":
-        montage_elevenlabs.save_key(data.get("key"))
-        handler.json_response({"ready": montage_elevenlabs.key() is not None})
+        handler.json_response({"job": start_voice(app, project_id, data.get("shots"), studio_voice, "voice")}, 202)
     elif path == "/api/montages/export":
         work = lambda report: {"result": {"file": export_montage(output, project_id, report).name}}
         handler.json_response({"job": start(app, project_id, "export", f"Export · {project_id}", work)}, 202)
