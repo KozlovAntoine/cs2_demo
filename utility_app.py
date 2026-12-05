@@ -937,7 +937,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Cet enregistrement est vide ou trop lourd.")
                 montage_routes.post_audio(self, app, url.query, self.rfile.read(length))
                 return
-            limit = montage_routes.JSON_LIMIT if url.path.startswith("/api/montages/") else 32768
+            limit = montage_routes.JSON_LIMIT if url.path.startswith(("/api/montages/", "/api/library/")) else 32768
             if self.headers.get_content_type() != "application/json" or not 0 < length <= limit:
                 raise ValueError("Requête invalide.")
             data = json.loads(self.rfile.read(length))
@@ -946,6 +946,12 @@ class Handler(BaseHTTPRequestHandler):
             if url.path.startswith("/api/montages/"):
                 if not montage_routes.post(self, app, url.path, data):
                     self.send_error(HTTPStatus.NOT_FOUND)
+            elif url.path == "/api/library/picks":
+                # The clips the compilation suggestions can use, map by map (library_index.py).
+                ids = data.get("ids", [])
+                if not isinstance(ids, list) or not all(isinstance(item, str) for item in ids):
+                    raise ValueError("Requête invalide.")
+                self.json_response(library_index(app.output).compilation_picks(ids), allow_gzip=True)
             elif self.path == "/api/select":
                 self.json_response(app.select())
             elif self.path == "/api/generate":

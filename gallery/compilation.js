@@ -158,6 +158,15 @@ function compilationItemWaiting(catalogue, item) {
 // Back to the clip objects the full catalogue had. The server writes each export and thrower once and leaves out
 // the open clip's lineup (library_index.py, compact_map).
 function hydrateLibraryMap(match, payload) {
+    match.clips = hydrateLibraryClips(payload);
+    match.loaded = true;
+    // Tiers come again from the whole map (rankPotentials).
+    match.ranked = false;
+    linkDuplicates({ matches: [match] });
+    return match;
+}
+
+function hydrateLibraryClips(payload) {
     const people = payload.people.map(([steamId, player, team]) => ({ steamId, player, team }));
     const extras = [];
     const clips = payload.clips.map(({ _e, _t, _o, _d, _l, ...clip }) => {
@@ -181,10 +190,25 @@ function hydrateLibraryMap(match, payload) {
     clips.forEach((clip, index) => {
         if (extras[index]?.length) clip.duplicates = extras[index].map((other) => compilationClipId(clips[other])).sort();
     });
-    match.clips = clips;
-    match.loaded = true;
-    linkDuplicates({ matches: [match] });
-    return match;
+    return clips;
+}
+
+// The Compilations page's suggestions need only the starred and very probable favorite clips of each map. The server
+// sends those, with the tier and duplicate group they have on the whole map (library_index.py, compilation_picks).
+// A map whose clips all load later (for the selection) replaces them.
+async function loadCompilationPicks(catalogue, ids = []) {
+    const response = await fetch("/api/library/picks", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }),
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error ?? "Les suggestions n’ont pas pu être chargées.");
+    for (const match of catalogue.matches) {
+        const picks = payload.maps[match.map];
+        if (!picks || isLibraryMapLoaded(match)) continue;
+        match.clips = hydrateLibraryClips(picks);
+        match.ranked = true;
+        linkDuplicates({ matches: [match] });
+    }
 }
 
 const libraryMapRequests = new Map();
@@ -447,7 +471,8 @@ function openForSuggestion(clip) {
 }
 
 function rankPotentials(match) {
-    if (!match) return;
+    // Only some clips of the map are here: the server already ranked them on the whole map.
+    if (!match || match.ranked) return;
     const open = match.clips.filter(openForSuggestion);
     const ranked = open.filter((clip) => clip.potentialScore > 0)
         .sort((a, b) => b.potentialScore - a.potentialScore || compilationClipId(a).localeCompare(compilationClipId(b)));

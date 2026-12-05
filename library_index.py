@@ -9,6 +9,7 @@ is built again on the next request.
 """
 
 import json
+import math
 import os
 import sqlite3
 import threading
@@ -31,12 +32,18 @@ LIBRARY_TITLE = "Vidéothèque"
 # Fields the library pages never read. The server keeps them in the index for its own tools (montages, scores).
 BROWSER_SKIPPED = {"video", "exportId", "source", "file", "throwers", "sideOccurrences", "lineup", "duplicates",
                    "analysisSource", "launchTick", "activationTick", "startTick", "endTick", "lastLaunchTick",
-                   "roundLaunchSeconds", "calloutOverride", *CLIP_FLAGS}
+                   "roundLaunchSeconds", "calloutOverride", "potentialOpen", *CLIP_FLAGS}
+# The Compilations page has no thrower filters, frequencies or heatmap.
+PICKS_SKIPPED = frozenset({"throwers", "sideOccurrences", "activationSeconds", "usage"})
 THROW_SKIPPED = {"lineup", "launchTick", "activationTick", "startTick", "endTick"}
 # Positions are in game units (2.5 cm): 2 decimals keep them to a tenth of a millimetre.
 POSITION_DECIMALS = 2
 # Times are multiples of 1/64 s, so 3 decimals never move one across a whole second of the heatmap timer.
 TIME_DECIMALS = 3
+# The potential favorite tiers of gallery/compilation.js (rankPotentials): the best 10 % of the open clips of a map
+# are "très probables", the next ones up to 35 % "possibles".
+POTENTIAL_TOP_SHARE = 0.10
+POTENTIAL_SHARE = 0.35
 
 _indexes = {}
 _indexes_lock = threading.Lock()
@@ -91,8 +98,10 @@ class LibraryIndex:
         self.connection = None
         self.checked = 0.0
         self.overlay_signature = None
-        # The browser payload of each map, built again only when one of its folders changes.
+        # The browser payload and the duplicate links of each map, built again only when one of its folders changes.
         self.payloads = {}
+        self.links = {}
+        self.picks = {}
 
     # ---------- Storage ----------
 
@@ -232,8 +241,11 @@ class LibraryIndex:
             if overlays != self.overlay_signature:
                 self.overlay_signature = overlays
                 self.payloads.clear()
+                self.picks.clear()
             for map_name in dirty:
                 self.payloads.pop(map_name, None)
+                self.picks.pop(map_name, None)
+                self.links.pop(map_name, None)
             self.checked = time.monotonic()
 
     # ---------- Reading ----------
@@ -265,13 +277,29 @@ class LibraryIndex:
                 clip["potentialScore"] = score
             clip.update(clip_effect(contexts[demo].get(key, {})))
             clips.append(clip)
-        for index, others in duplicate_links(clips).items():
+        # Duplicates depend only on the clips' positions and order: they change with the map's folders.
+        if map_name not in self.links:
+            self.links[map_name] = duplicate_links(clips)
+        for index, others in self.links[map_name].items():
             clips[index]["duplicates"] = sorted(f"{clips[other]['exportId']}/{clips[other]['file']}"
                                                 for other in others)
         return clips
 
+    def map_radar(self, map_name):
+        with self.lock:
+            self.refresh()
+            return self._radar(map_name)
+
+    def map_clips(self, map_name):
+        """The clips of one map, as in catalogue()."""
+        with self.lock:
+            self.refresh()
+            return self._map_clips(map_name)
+
     def map_names(self):
-        return [row[0] for row in self.connection.execute("SELECT DISTINCT map FROM clips ORDER BY map")]
+        with self.lock:
+            self.refresh()
+            return [row[0] for row in self.connection.execute("SELECT DISTINCT map FROM clips ORDER BY map")]
 
     def catalogue(self):
         """The whole library, as clip_library.library_catalogue always returned it."""
@@ -315,6 +343,29 @@ class LibraryIndex:
                 self.payloads[map_name] = payload
             return payload
 
+    def compilation_picks(self, extra_ids=()):
+        """For the suggestions of the Compilations page: on each map, only the starred and very probable favorite
+        clips, with the tier and duplicate group they get on the whole map. extra_ids adds clips a suggestion
+        edited in the browser still lists."""
+        extra = set(extra_ids)
+        maps = {}
+        with self.lock:
+            self.refresh()
+            for map_name in self.map_names():
+                cached = self.picks.get(map_name)
+                if cached is None or extra - cached[1]:
+                    clips = self._map_clips(map_name)
+                    annotate_potentials(clips)
+                    candidates = {clip_id(clip) for clip in clips if is_candidate(clip)}
+                    chosen = [clip for clip in clips if clip_id(clip) in candidates or clip_id(clip) in extra]
+                    payload = compact_map(map_name, chosen, skipped=PICKS_SKIPPED)
+                    known = {clip_id(clip) for clip in clips}
+                    if not extra:
+                        self.picks[map_name] = (payload, known)
+                    cached = (payload, known)
+                maps[map_name] = cached[0]
+        return {"maps": maps}
+
     def galleries(self):
         """The per-demo galleries listed on the import page, newest first."""
         with self.lock:
@@ -340,7 +391,52 @@ class LibraryIndex:
                 "WHERE map = ?", (map_name, map_name))}
 
 
-def compact_map(map_name, clips):
+def clip_id(clip):
+    return f"{clip['exportId']}/{clip['file']}"
+
+
+def annotate_potentials(clips):
+    """potentialTier and duplicateGroup, as gallery/compilation.js gives them on a whole map (rankPotentials and
+    linkDuplicates), so a page that gets only some of the clips still sees them."""
+    by_id = {clip_id(clip): clip for clip in clips}
+    twins = {clip_id(clip): [by_id[other] for other in clip.get("duplicates", ()) if other in by_id] for clip in clips}
+
+    def open_for_suggestion(clip):
+        return (not clip.get("favorite") and not clip.get("potentialDismissed")
+                and not any(other.get("favorite") for other in twins[clip_id(clip)]))
+
+    open_clips = [clip for clip in clips if open_for_suggestion(clip)]
+    ranked = sorted((clip for clip in open_clips if (clip.get("potentialScore") or 0) > 0),
+                    key=lambda clip: (-clip["potentialScore"], clip_id(clip)))
+    top = math.ceil(len(open_clips) * POTENTIAL_TOP_SHARE)
+    shown = math.ceil(len(open_clips) * POTENTIAL_SHARE)
+    for clip in clips:
+        clip["potentialTier"] = 0
+    for index, clip in enumerate(ranked[:shown]):
+        clip["potentialTier"] = 1 if index < top else 2
+    for clip in clips:
+        clip["potentialOpen"] = open_for_suggestion(clip)
+    # Clips chained by duplicate links share one group: the first of their ids.
+    for clip in clips:
+        if not twins[clip_id(clip)] or "duplicateGroup" in clip:
+            continue
+        members, seen = [clip], {clip_id(clip)}
+        for member in members:
+            for other in twins[clip_id(member)]:
+                if clip_id(other) not in seen:
+                    seen.add(clip_id(other))
+                    members.append(other)
+        group = min(clip_id(member) for member in members)
+        for member in members:
+            member["duplicateGroup"] = group
+
+
+def is_candidate(clip):
+    """Starred, or a very probable favorite: the only clips a compilation suggestion can hold."""
+    return bool(clip.get("favorite")) or (clip.get("potentialOpen") and clip.get("potentialTier") == 1)
+
+
+def compact_map(map_name, clips, skipped=frozenset()):
     """One map's clips without what the page never reads, and with each export and thrower written once.
 
     The page gets back the same clip objects with hydrateLibraryMap in gallery/compilation.js. The lineup (keys,
@@ -363,7 +459,7 @@ def compact_map(map_name, clips):
         if export_id not in export_index:
             export_index[export_id] = len(exports)
             exports.append([export_id, clip["source"], clip["video"].removesuffix(f"/clips/{filename}")])
-        item = {key: value for key, value in clip.items() if key not in BROWSER_SKIPPED}
+        item = {key: value for key, value in clip.items() if key not in BROWSER_SKIPPED and key not in skipped}
         item["file"] = filename
         item["_e"] = export_index[export_id]
         for key in ("launch", "impact"):
@@ -383,10 +479,10 @@ def compact_map(map_name, clips):
                 item[flag] = True
         if clip.get("calloutOverride") is not None:
             item["calloutOverride"] = clip["calloutOverride"]
-        if isinstance(clip.get("throwers"), list):
+        if isinstance(clip.get("throwers"), list) and "throwers" not in skipped:
             item["_t"] = [person(thrower.get("steamId"), thrower.get("player"), thrower.get("team"))
                           for thrower in clip["throwers"]]
-        if isinstance(clip.get("sideOccurrences"), list):
+        if isinstance(clip.get("sideOccurrences"), list) and "sideOccurrences" not in skipped:
             item["_o"] = [[person(*row[:3]), row[3],
                            round(row[4], TIME_DECIMALS) if isinstance(row[4], float) else row[4]]
                           for row in clip["sideOccurrences"]]

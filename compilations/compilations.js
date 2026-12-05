@@ -86,8 +86,13 @@ function renderDraft() {
         return;
     }
     const list = entries();
-    // Clips deleted from the library leave the selection.
+    // Clips deleted from the library leave the selection. Items of maps not loaded yet stay, and their maps load.
     pruneCompilationItems(state, list, catalogue);
+    loadCompilationMaps(catalogue, state).then((loaded) => {
+        if (loaded) renderDraft();
+    }, (error) => showStatus(error.message));
+    // Nothing starts while an item's map is loading.
+    const waiting = state.items.length > list.length;
     renderDescription(list);
     persist();
     const segments = compilationSegmentCount(list);
@@ -97,7 +102,8 @@ function renderDraft() {
     byId("comp-draft-body").hidden = list.length === 0;
     byId("comp-clear").hidden = list.length === 0;
     byId("comp-analyze").hidden = list.length === 0;
-    byId("comp-analyze").disabled = !list.some(({ clip }) => !isComboClip(clip)) || byId("comp-start").dataset.busy === "true";
+    byId("comp-analyze").disabled = waiting || !list.some(({ clip }) => !isComboClip(clip))
+        || byId("comp-start").dataset.busy === "true";
     byId("comp-draft-list").replaceChildren(...list.map((entry, index) => {
         const { item, clip, match } = entry;
         const row = document.createElement("li");
@@ -155,7 +161,7 @@ function renderDraft() {
     }));
     const start = byId("comp-start");
     const tooMany = segments > COMPILATION_MAX_CLIPS;
-    start.disabled = !segments || tooMany || start.dataset.busy === "true";
+    start.disabled = waiting || !segments || tooMany || start.dataset.busy === "true";
     start.textContent = segments ? `Générer les 3 versions (${segments} ${segments === 1 ? "clip" : "clips"})`
         : "Générer les 3 versions";
     if (tooMany) showStatus(`${COMPILATION_MAX_CLIPS} clips au maximum par compilation.`, true);
@@ -659,14 +665,14 @@ catalogueScript.src = "/library/catalogue.js";
 catalogueScript.addEventListener("load", async () => {
     const library = prepareLibraryCatalogue(window.utilityCatalogue ?? { matches: [] });
     try {
-        // The suggestions look at every map: the selection waits for all of them, so none of its clips seems gone.
-        await Promise.all(library.matches.map(loadLibraryMap));
+        // The suggestions get the clips they can use; the selection gets the whole maps of its clips.
+        const edited = Object.values(suggestionEdits.custom).flatMap((custom) => custom?.ids ?? []);
+        await Promise.all([loadCompilationPicks(library, edited), loadCompilationMaps(library, state)]);
     } catch (error) {
         byId("comp-draft-empty").textContent = error.message;
         return;
     }
     catalogue = library;
-    linkDuplicates(catalogue);
     byId("comp-draft-empty").textContent = emptyText;
     renderDraft();
     renderCompilationSuggestions();

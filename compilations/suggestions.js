@@ -168,7 +168,8 @@ function suggestionFilters() {
 function renderSuggestionMaps() {
     const select = byId("sugg-map");
     const current = select.value;
-    const maps = [...new Set((catalogue?.matches ?? []).filter((match) => match.clips.length).map((match) => match.map))];
+    const maps = [...new Set((catalogue?.matches ?? []).filter((match) => match.clips.length || match.count)
+        .map((match) => match.map))];
     select.replaceChildren(new Option("Toutes les cartes", ""), ...maps.map((map) => new Option(compilationMapLabel(map), map)));
     if (maps.includes(current)) select.value = current;
 }

@@ -17,22 +17,35 @@ def positions_close(first, second):
     ))
 
 
+NEIGHBOUR_CELLS = tuple(product((-1, 0, 1), repeat=3))
+
+
 def duplicate_links(clips):
     """Pairs of clips of the same kind whose launch and activation both fall in the group box."""
+    size = THROW_GROUP_SIZE_UNITS
     cells = defaultdict(list)
     links = defaultdict(list)
+    points = []
     for index, clip in enumerate(clips):
         launch, impact = clip.get("launch"), clip.get("impact")
         if not (isinstance(launch, list) and isinstance(impact, list) and len(launch) == len(impact) == 3
                 and all(isinstance(value, (int, float)) and math.isfinite(value) for value in (*launch, *impact))):
+            points.append(None)
             continue
-        cell = tuple(math.floor(value / THROW_GROUP_SIZE_UNITS) for value in launch)
-        for offset in product((-1, 0, 1), repeat=3):
-            for other in cells.get((clip["kind"], *(a + b for a, b in zip(cell, offset))), ()):
-                if positions_close(launch, clips[other]["launch"]) and positions_close(impact, clips[other]["impact"]):
+        # Same test as positions_close, written out: it runs for every pair of nearby clips of a map.
+        lx, ly, lz = launch
+        ix, iy, iz = impact
+        points.append((lx, ly, lz, ix, iy, iz))
+        kind = clip["kind"]
+        cx, cy, cz = math.floor(lx / size), math.floor(ly / size), math.floor(lz / size)
+        for dx, dy, dz in NEIGHBOUR_CELLS:
+            for other in cells.get((kind, cx + dx, cy + dy, cz + dz), ()):
+                ox, oy, oz, jx, jy, jz = points[other]
+                if (abs(lx - ox) <= size and abs(ly - oy) <= size and abs(lz - oz) <= size
+                        and abs(ix - jx) <= size and abs(iy - jy) <= size and abs(iz - jz) <= size):
                     links[index].append(other)
                     links[other].append(index)
-        cells[(clip["kind"], *cell)].append(index)
+        cells[(kind, cx, cy, cz)].append(index)
     return links
 
 

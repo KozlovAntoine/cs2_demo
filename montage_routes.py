@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 import montage_voicestudio
-from clip_library import library_catalogue
+from library_index import library_index
 from clip_thumbnails import THUMBNAIL_FOLDER
 from explorer_window import show_in_explorer
 from montage_capture import callout, film, key_names, set_throw, throw_entry
@@ -14,6 +14,7 @@ from montage_project import (BANNER_PREVIEW, StaleProject, create_project, delet
                              write_project)
 from montage_render import FONT, GSAP, banner_preview, export_montage, still
 from montage_voice import guide_voice, import_voice
+from throw_index import indexed_maps
 from utility_combos import is_combo
 from utility_video import find_csdm
 
@@ -38,17 +39,17 @@ def content(project):
 
 def library_throws(output, map_name, text):
     """The library throws that match a search, favourites and best scores first."""
-    words, found, maps = text.lower().split(), [], []
-    for match in library_catalogue(output)["matches"]:
-        maps.append(match["map"])
-        if map_name and match["map"] != map_name:
-            continue
-        radar = match.get("radar") or {}
-        for clip in match["clips"]:
+    words, found = text.lower().split(), []
+    index = library_index(output)
+    maps = index.map_names()
+    # Only the chosen map is read when there is one.
+    for name in ([map_name] if map_name in maps else [] if map_name else maps):
+        radar = index.map_radar(name) or {}
+        for clip in index.map_clips(name):
             if is_combo(clip) or not clip.get("lineup"):
                 continue
             score = (bool(clip.get("favorite")), clip.get("potentialScore") or 0)
-            found.append((score, match["map"], radar, clip))
+            found.append((score, name, radar, clip))
     found.sort(key=lambda item: item[0], reverse=True)
     throws = []
     for (favorite, _), name, radar, clip in found:
@@ -61,7 +62,8 @@ def library_throws(output, map_name, text):
                            "source": clip.get("source"), "round": clip.get("round")})
             if len(throws) == FOUND_THROWS:
                 break
-    return {"throws": throws, "maps": sorted(set(maps))}
+    # Maps known only from the throw index are offered too, as in the library.
+    return {"throws": throws, "maps": sorted({*maps, *indexed_maps(output)})}
 
 
 def get(handler, app, path, query):
