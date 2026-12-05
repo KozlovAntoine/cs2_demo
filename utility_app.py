@@ -5,6 +5,7 @@ import mimetypes
 import os
 import re
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -24,9 +25,10 @@ from utility_combos import COMBO_KIND
 from job_control import JobCancelled, JobControl, job_checkpoint
 from job_log import bind_job_log, create_job_log, current_job_log
 from clip_library import (
-    CATALOGUE_PREFIX, clip_paths, delete_clip, existing_galleries, export_url, find_library_clip, library_catalogue,
+    CATALOGUE_PREFIX, clip_paths, delete_clip, existing_galleries, export_url, find_library_clip,
     playable_matches, published_catalogues, read_catalogue, set_clip_state,
 )
+from library_index import library_index
 from clip_thumbnails import THUMBNAIL_FOLDER, THUMBNAIL_NAME, create_thumbnail
 from compilation_library import (
     compilation_thumbnail, compilation_video, delete_compilation, list_compilations, post_text, record_upload,
@@ -842,21 +844,35 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/throw-index":
             name = parse_qs(url.query).get("map", [""])[0]
             try:
-                clip_ids = set()
-                for folder, _, catalogue in published_catalogues(app.output):
-                    for match in playable_matches(folder, catalogue):
-                        if match["map"] == name:
-                            clip_ids.update(f"{folder.name}/{Path(clip['video']).name}" for clip in match["clips"])
-                    for match in catalogue["matches"]:
-                        if match["map"] == name:
-                            clip_ids.update(f"{folder.name}/{clip['file']}" for clip in match.get("removedThrows", ())
-                                            if "file" in clip)
+                # Throws already filmed, or filmed then deleted, stay out of the heatmap's extra throws.
+                clip_ids = library_index(app.output).known_throws(name)
                 self.json_response({"throws": unrendered_throws(app.output, name, clip_ids)}, allow_gzip=True)
+            except (ValueError, OSError, sqlite3.Error) as error:
+                self.json_response({"error": error_message(error)}, HTTPStatus.BAD_REQUEST)
+        elif path == "/api/library/map":
+            # The clips of one map, loaded when the library shows it (library_index.py).
+            name = parse_qs(url.query).get("map", [""])[0]
+            try:
+                if not re.fullmatch(r"[a-z0-9_]{1,64}", name):
+                    raise ValueError("Carte invalide.")
+                self.json_response(library_index(app.output).map_payload(name), allow_gzip=True)
+            except (ValueError, OSError, sqlite3.Error) as error:
+                self.json_response({"error": error_message(error)}, HTTPStatus.BAD_REQUEST)
+        elif path == "/api/library/clip":
+            # The lineup of the open clip: keys, position and angles stay out of the map's list.
+            params = parse_qs(url.query)
+            try:
+                _, _, clip = find_library_clip(app.output, params.get("exportId", [""])[0], params.get("file", [""])[0])
+                throws = clip.get("throws") if isinstance(clip.get("throws"), list) else []
+                self.json_response({"lineup": clip.get("lineup"),
+                                    "throws": [throw.get("lineup") if isinstance(throw, dict) else None
+                                               for throw in throws]})
             except (ValueError, OSError) as error:
                 self.json_response({"error": error_message(error)}, HTTPStatus.BAD_REQUEST)
         elif path == "/library/catalogue.js":
+            # Only the maps and their counts: the page loads each map's clips when it shows it.
             with app.lock:
-                data = library_catalogue(app.output)
+                data = library_index(app.output).summary()
                 installation = app.radar_installation() if any(match.get("throwIndex") and not match["radar"]
                                                                for match in data["matches"]) else None
                 for match in data["matches"]:
@@ -1066,9 +1082,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def warm_library(output):
-    # Builds the clip summaries while the browser starts, so the first library request finds them ready.
+    # Brings the library index up to date while the browser starts, so the first library request finds it ready.
     try:
-        library_catalogue(output)
+        library_index(output).summary()
     except Exception:
         pass
 

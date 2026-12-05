@@ -87,7 +87,7 @@ function renderDraft() {
     }
     const list = entries();
     // Clips deleted from the library leave the selection.
-    pruneCompilationItems(state, list);
+    pruneCompilationItems(state, list, catalogue);
     renderDescription(list);
     persist();
     const segments = compilationSegmentCount(list);
@@ -656,8 +656,16 @@ async function loadHistory() {
 const emptyText = byId("comp-draft-empty").textContent;
 const catalogueScript = document.createElement("script");
 catalogueScript.src = "/library/catalogue.js";
-catalogueScript.addEventListener("load", () => {
-    catalogue = window.utilityCatalogue ?? { matches: [] };
+catalogueScript.addEventListener("load", async () => {
+    const library = prepareLibraryCatalogue(window.utilityCatalogue ?? { matches: [] });
+    try {
+        // The suggestions look at every map: the selection waits for all of them, so none of its clips seems gone.
+        await Promise.all(library.matches.map(loadLibraryMap));
+    } catch (error) {
+        byId("comp-draft-empty").textContent = error.message;
+        return;
+    }
+    catalogue = library;
     linkDuplicates(catalogue);
     byId("comp-draft-empty").textContent = emptyText;
     renderDraft();

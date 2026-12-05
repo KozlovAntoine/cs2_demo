@@ -1,6 +1,7 @@
 "use strict";
 
-const catalogue = window.utilityCatalogue;
+// The library lists its maps first and loads each map's clips when it shows it (compilation.js).
+const catalogue = prepareLibraryCatalogue(window.utilityCatalogue);
 const RADAR_CLUSTER_RADIUS_PX = 48;
 const CLIPS_PER_PAGE = 36;
 const library = window.utilityLibrary === true;
@@ -354,6 +355,9 @@ async function refreshPortrait(clip) {
 }
 
 function showLineup(clip) {
+    // The library sends a clip's lineup only when the clip opens.
+    const loading = Boolean(clip?.lineupPending);
+    if (loading) loadClipLineup(clip).then(() => { if (selected === clip) showLineup(clip); });
     // A combo is thrown from one spot: its first throw gives the position and the keys.
     const lineup = clip?.kind === "combo" ? clip.throws?.[0]?.lineup : clip?.lineup;
     const controls = lineup?.controls;
@@ -381,7 +385,7 @@ function showLineup(clip) {
     }
     if (!badges.length) {
         const text = document.createElement("span");
-        text.textContent = "Commandes indisponibles";
+        text.textContent = loading ? "Chargement…" : "Commandes indisponibles";
         badges.push(text);
     }
     throwKeys.replaceChildren(...badges);
@@ -392,7 +396,7 @@ function showLineup(clip) {
     throwCommand.textContent = hasCommand ? `setpos ${position.join(" ")};\nsetang ${angles.join(" ")} 0;` : "";
     byId("throw-console").hidden = !clip?.video;
     byId("console-command").hidden = !hasCommand;
-    copyStatus.textContent = hasCommand ? "" : "Position et angle indisponibles pour ce clip.";
+    copyStatus.textContent = hasCommand || loading ? "" : "Position et angle indisponibles pour ce clip.";
 }
 
 function clipThumbnail(clip) {
@@ -1450,31 +1454,43 @@ function throwFilterSearch(value) {
     return throwFilterKey(value).normalize("NFD").replace(/\p{M}/gu, "");
 }
 
+function addThrowerOption({ player, team, steamId }, knownNames) {
+    const teamId = throwFilterKey(team ?? "");
+    const name = throwFilterKey(player);
+    const playerId = steamId || `name:${name}`;
+    if (steamId) knownNames?.add(name);
+    if (teamId && !teamOptions.has(teamId)) teamOptions.set(teamId, { id: teamId, label: team });
+    if (!playerOptions.has(playerId)) {
+        playerOptions.set(playerId, { id: playerId, label: player, aliases: new Set(), teams: new Set() });
+    }
+    const option = playerOptions.get(playerId);
+    option.aliases.add(player);
+    if (teamId) option.teams.add(teamId);
+    return { teamId, playerId };
+}
+
+// The team and player ids of a clip's throwers, worked out the first time a filter needs them.
+function throwerIds(clip, knownNames) {
+    if (!knownNames && clipThrowers.has(clip)) return clipThrowers.get(clip);
+    const throwers = [...(clip.throwers ?? [])];
+    if (clip.player && !throwers.some(({ player }) => player === clip.player)) {
+        throwers.push({ player: clip.player, team: clip.team, steamId: clip.steamId });
+    }
+    const ids = throwers.map((thrower) => addThrowerOption(thrower, knownNames));
+    clipThrowers.set(clip, ids);
+    return ids;
+}
+
 function indexThrowFilters() {
     teamOptions.clear();
     playerOptions.clear();
     const knownNames = new Set();
+    // Every thrower of the library, so the filters offer the same choices before a map's clips are loaded.
+    for (const [steamId, player, team] of catalogue.people ?? []) {
+        if (player) addThrowerOption({ player, team, steamId }, knownNames);
+    }
     for (const match of catalogue.matches) {
-        for (const clip of [...match.clips, ...(heatmapThrowIndex.get(match.map) ?? [])]) {
-            const throwers = [...(clip.throwers ?? [])];
-            if (clip.player && !throwers.some(({ player }) => player === clip.player)) {
-                throwers.push({ player: clip.player, team: clip.team, steamId: clip.steamId });
-            }
-            clipThrowers.set(clip, throwers.map(({ player, team, steamId }) => {
-                const teamId = throwFilterKey(team ?? "");
-                const name = throwFilterKey(player);
-                const playerId = steamId || `name:${name}`;
-                if (steamId) knownNames.add(name);
-                if (teamId && !teamOptions.has(teamId)) teamOptions.set(teamId, { id: teamId, label: team });
-                if (!playerOptions.has(playerId)) {
-                    playerOptions.set(playerId, { id: playerId, label: player, aliases: new Set(), teams: new Set() });
-                }
-                const option = playerOptions.get(playerId);
-                option.aliases.add(player);
-                if (teamId) option.teams.add(teamId);
-                return { teamId, playerId };
-            }));
-        }
+        for (const clip of [...match.clips, ...(heatmapThrowIndex.get(match.map) ?? [])]) throwerIds(clip, knownNames);
     }
     for (const name of knownNames) {
         const legacy = playerOptions.get(`name:${name}`);
@@ -1497,7 +1513,7 @@ function matchingSideOccurrences(clip) {
 function matchesThrowFilters(clip) {
     if (selectedSide) return matchingSideOccurrences(clip).length > 0;
     if (!selectedTeam && !selectedPlayers.size) return true;
-    return clipThrowers.get(clip)?.some(({ teamId, playerId }) => (!selectedTeam || selectedTeam === teamId)
+    return throwerIds(clip).some(({ teamId, playerId }) => (!selectedTeam || selectedTeam === teamId)
         && (!selectedPlayers.size || selectedPlayers.has(playerId)));
 }
 
@@ -1667,7 +1683,38 @@ function renderRounds(current = "") {
     roundSelect.value = current;
 }
 
-function switchMatch({ round = "", level = "upper", groupId, selectedId, fromAddress = false } = {}) {
+let matchRequest = 0;
+
+// Shows the map chosen in the map menu, once its clips are loaded. Resolves false when another map was chosen
+// meanwhile, or when the map could not be loaded.
+async function switchMatch(options = {}) {
+    const request = ++matchRequest;
+    const match = catalogue.matches[Number(matchSelect.value)];
+    if (match && !isLibraryMapLoaded(match)) {
+        renderMapPicker();
+        const message = document.createElement("p");
+        message.textContent = `Chargement de ${mapLabel(match.map)}…`;
+        list.replaceChildren(message);
+        clipPages.hidden = true;
+        byId("count").textContent = "";
+        try {
+            await loadLibraryMap(match);
+        } catch (error) {
+            if (request === matchRequest) {
+                message.textContent = error.message;
+                showClipStateError(error);
+            }
+            return false;
+        }
+        if (request !== matchRequest) return false;
+        indexThrowFilters();
+        renderThrowFilters(true);
+    }
+    showMatch(options);
+    return true;
+}
+
+function showMatch({ round = "", level = "upper", groupId, selectedId, fromAddress = false } = {}) {
     const previousMap = currentMatch?.map;
     currentMatch = catalogue.matches[Number(matchSelect.value)];
     renderMapPicker();
@@ -1739,7 +1786,8 @@ function renderMapPicker() {
         label.textContent = mapLabel(match.map);
         const count = document.createElement("span");
         count.className = "map-count";
-        count.textContent = match.clips.length ? match.clips.length.toLocaleString("fr-FR") : "";
+        const total = isLibraryMapLoaded(match) ? match.clips.length : match.count;
+        count.textContent = total ? total.toLocaleString("fr-FR") : "";
         option.append(mapEmblem(match.map), label, count);
         option.addEventListener("click", () => {
             closeMapMenu(true);
@@ -1829,10 +1877,11 @@ for (const [status, button] of statusFilters) {
     });
 }
 
-function restoreLibraryAddress() {
+async function restoreLibraryAddress() {
     const params = new URLSearchParams(navigation ? navigation.search() : location.search);
     const exportId = params.get("export");
-    const recent = exportId && catalogue.matches.find((match) => match.clips.some((clip) => clip.exportId === exportId));
+    const recent = exportId && catalogue.matches.find((match) => libraryExportMaps(catalogue, exportId).includes(match.map)
+        || match.clips.some((clip) => clip.exportId === exportId));
     updateMapOptions(params.get("map") ?? recent?.map ?? sessionStorage.getItem("utilityMap"));
     if (clipSearch) clipSearch.value = (params.get("q") ?? "").slice(0, 64);
     const type = params.get("type");
@@ -1857,11 +1906,11 @@ function restoreLibraryAddress() {
     heatmapTime = Number.isInteger(time) && time >= 0 && time <= roundDuration ? time : 0;
     pointSelect.value = params.get("points") === "launch" ? "launch" : "impact";
     const round = params.get("round");
-    switchMatch({
+    const shown = await switchMatch({
         round: /^[1-9]\d{0,3}$/.test(round) ? round : "", level: params.get("floor") === "lower" ? "lower" : "upper",
         groupId: params.get("group"), selectedId: params.get("clip"), fromAddress: true,
     });
-    syncAddress(true);
+    if (shown) syncAddress(true);
 }
 
 function rememberVideoAudio() {
@@ -1934,9 +1983,8 @@ if (library) {
     updateMapOptions();
     switchMatch();
 }
-matchSelect.addEventListener("change", () => {
-    switchMatch();
-    syncAddress();
+matchSelect.addEventListener("change", async () => {
+    if (await switchMatch()) syncAddress();
 });
 const radarViewport = byId("radar");
 let resizeTimer;
@@ -2054,7 +2102,7 @@ deleteDialog.addEventListener("close", async () => {
         if (!map.clips.length && !map.throwIndex) {
             catalogue.matches.splice(catalogue.matches.indexOf(map), 1);
             updateMapOptions(currentMatch?.map);
-            if (map === currentMatch) switchMatch();
+            if (map === currentMatch) await switchMatch();
         } else if (map === currentMatch) {
             renderRounds(roundSelect.value);
             renderFilters(true);
@@ -2127,11 +2175,11 @@ function syncCompilationClip() {
     }
 }
 
-function openCompilationClip({ clip, match }) {
+async function openCompilationClip({ clip, match }) {
     const index = catalogue.matches.indexOf(match);
     if (String(index) !== matchSelect.value) {
         matchSelect.value = index;
-        switchMatch({ selectedId: clipId(clip) });
+        if (!await switchMatch({ selectedId: clipId(clip) })) return;
     }
     if (selected !== clip) playClip(clip);
     syncAddress();
@@ -2142,8 +2190,11 @@ function renderCompilation() {
     if (!compilationState) return;
     const { active } = compilationState;
     const entries = libraryCompilationEntries();
-    // Clips deleted from the library leave the selection.
-    pruneCompilationItems(compilationState, entries);
+    // Clips deleted from the library leave the selection. Items of maps not loaded yet stay, and their maps load.
+    pruneCompilationItems(compilationState, entries, catalogue);
+    loadCompilationMaps(catalogue, compilationState).then((loaded) => {
+        if (loaded) renderCompilation();
+    }, showClipStateError);
     renderCompilationDescription(entries);
     saveCompilationState(compilationState);
     const segments = compilationSegmentCount(entries);
@@ -2152,7 +2203,9 @@ function renderCompilation() {
     byId("compilation-panel").hidden = !active;
     byId("compilation-count").textContent = `${segments} ${segments === 1 ? "clip" : "clips"}`;
     byId("compilation-empty").hidden = entries.length > 0;
-    byId("compilation-analyze").disabled = !entries.some(({ clip }) => !isComboClip(clip))
+    // Items whose map is still loading: nothing starts without them.
+    const waiting = compilationState.items.length > entries.length;
+    byId("compilation-analyze").disabled = waiting || !entries.some(({ clip }) => !isComboClip(clip))
         || byId("compilation-start").dataset.busy === "true";
     byId("compilation-list").replaceChildren(...entries.map((entry, index) => {
         const { item, clip, match } = entry;
@@ -2200,7 +2253,7 @@ function renderCompilation() {
     }));
     const start = byId("compilation-start");
     const tooMany = segments > COMPILATION_MAX_CLIPS;
-    start.disabled = !segments || tooMany || start.dataset.busy === "true";
+    start.disabled = waiting || !segments || tooMany || start.dataset.busy === "true";
     start.textContent = segments ? `Générer la compilation (${segments})` : "Générer la compilation";
     if (tooMany) byId("compilation-status").textContent = `${COMPILATION_MAX_CLIPS} clips au maximum par compilation.`;
     syncCompilationClip();

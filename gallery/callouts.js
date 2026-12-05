@@ -216,7 +216,10 @@ function initializeCalloutEditor({ matches, currentMatch, currentClip, changed }
 
         overlay.replaceChildren();
         activePolygon = undefined;
-        const visibleImpacts = matches.find((match) => match.map === map.map)?.clips ?? [];
+        // The library loads a map's clips when something shows it: here, their impacts under the zones.
+        const impactMatch = matches.find((match) => match.map === map.map);
+        if (impactMatch && !isLibraryMapLoaded(impactMatch)) loadLibraryMap(impactMatch).then(render, () => {});
+        const visibleImpacts = isLibraryMapLoaded(impactMatch) ? impactMatch?.clips ?? [] : [];
         const activeClip = currentMatch()?.map === map.map ? currentClip() : undefined;
         for (const clip of visibleImpacts) {
             const position = radarPosition(clip.impact, radar);

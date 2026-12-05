@@ -12,8 +12,6 @@ from uuid import uuid4
 from clip_thumbnails import remove_thumbnail
 from grenade_data import UTILITY_KINDS
 from utility_combos import COMBO_KIND, is_combo, is_team_setup
-from throw_groups import RADAR_GROUP_RADIUS, THROW_GROUP_SIZE_UNITS, duplicate_links
-from throw_index import indexed_maps
 
 
 CATALOGUE_PREFIX = "window.utilityCatalogue = "
@@ -75,14 +73,9 @@ def playable_matches(folder, catalogue):
 
 
 def existing_galleries(output):
-    galleries = []
-    for folder, date, data in published_catalogues(output):
-        matches = list(playable_matches(folder, data))
-        if matches:
-            count = sum(len(match["clips"]) for match in matches)
-            galleries.append({"title": data["title"], "maps": [match["map"] for match in matches],
-                              "count": count, "url": export_url(folder) + "/index.html", "date": date})
-    return sorted(galleries, key=lambda item: item["date"], reverse=True)
+    from library_index import library_index
+
+    return library_index(output).galleries()
 
 
 def read_clip_states(folder):
@@ -324,50 +317,11 @@ def clip_effect(context):
 
 
 def library_catalogue(output):
-    from favorite_throw_context import read_cached_context
+    """Every clip of the library by map, newest export first. Read from the library index (library_index.py),
+    which reads again only the export folders that changed."""
+    from library_index import library_index
 
-    maps = {}
-    suggestions = read_favorite_suggestions(output)
-    contexts = {}
-    for folder, _, data in sorted(published_catalogues(output), key=lambda item: item[1], reverse=True):
-        base = export_url(folder)
-        states = read_clip_states(folder)
-        try:
-            summaries = throw_usage_summaries(folder)
-        except OSError:
-            summaries = {}
-        for match in playable_matches(folder, data):
-            demo = match["demo"].casefold()
-            if demo not in contexts:
-                contexts[demo] = read_cached_context(output, demo)[1]
-            clips = []
-            for clip in match["clips"]:
-                video = clip["video"]
-                filename = video.removeprefix("clips/")
-                state = states.get(filename, {})
-                summary = summaries.get(os.path.normcase(filename), {})
-                score = suggestions.get(f"{folder.name}/{filename}")
-                suggestion = {"potentialScore": score} if score and state.get("potentialDismissed") is not True else {}
-                clips.append({**clip, **summary, "video": f"{base}/{video}", "file": filename,
-                              "exportId": folder.name, "source": match["demo"],
-                              "calloutOverride": state.get("calloutOverride"),
-                              **{flag: state.get(flag) is True for flag in CLIP_FLAGS}, **suggestion,
-                              **clip_effect(contexts[demo].get(f"{folder.name}/{filename}", {}))})
-            entry = maps.setdefault(match["map"], {"map": match["map"], "radar": None, "clips": []})
-            radar = match.get("radar")
-            if radar and not entry["radar"]:
-                entry["radar"] = {**radar, "upper": f"{base}/{radar['upper']}",
-                                  "lower": f"{base}/{radar['lower']}" if radar.get("lower") else None}
-            entry["clips"].extend(clips)
-    for entry in maps.values():
-        clips = entry["clips"]
-        for index, others in duplicate_links(clips).items():
-            clips[index]["duplicates"] = sorted(f"{clips[other]['exportId']}/{clips[other]['file']}"
-                                                for other in others)
-    for map_name in indexed_maps(output):
-        maps.setdefault(map_name, {"map": map_name, "radar": None, "clips": []})["throwIndex"] = True
-    return {"title": "Vidéothèque", "groupRadius": RADAR_GROUP_RADIUS, "groupBoxUnits": THROW_GROUP_SIZE_UNITS,
-            "matches": [maps[map_name] for map_name in sorted(maps)]}
+    return library_index(output).catalogue()
 
 
 def clip_paths(output, export_id, filename):
@@ -416,6 +370,7 @@ def set_clip_state(output, export_id, filename, data):
         temporary.replace(folder / ".clip-state.json")
     finally:
         temporary.unlink(missing_ok=True)
+    forget_library_changes(output)
     return state
 
 
@@ -458,5 +413,13 @@ def delete_clip(output, export_id, filename):
         remove_thumbnail(clip_file)
     finally:
         temporary.unlink(missing_ok=True)
+        forget_library_changes(output)
     with suppress(OSError):
         throw_usage_path(folder, filename).unlink(missing_ok=True)
+
+
+def forget_library_changes(output):
+    """The library index scans the folders again on the next request, so a change shows at once."""
+    from library_index import library_index
+
+    library_index(output).invalidate()

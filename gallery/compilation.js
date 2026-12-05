@@ -122,9 +122,120 @@ function compilationEntries(catalogue, state) {
     });
 }
 
-// Keeps only the items still in the library, so a deleted clip leaves the list.
-function pruneCompilationItems(state, entries) {
-    state.items = entries.map(({ item }) => item);
+// Keeps only the items still in the library, so a deleted clip leaves the list. An item of a map the page has not
+// loaded yet stays: its clip is only unknown for now.
+function pruneCompilationItems(state, entries, catalogue) {
+    const found = new Set(entries.map(({ item }) => item));
+    state.items = state.items.filter((item) => found.has(item) || compilationItemWaiting(catalogue, item));
+}
+
+/* ---------- Library maps loaded one at a time ---------- */
+
+// The library page gets the list of maps first (catalogue.paged), then the clips of each map when it shows it, from
+// /api/library/map. A per-demo gallery and an older catalogue have every clip already.
+function prepareLibraryCatalogue(catalogue) {
+    for (const match of catalogue?.matches ?? []) {
+        match.loaded = !catalogue.paged || !match.count;
+    }
+    return catalogue;
+}
+
+function isLibraryMapLoaded(match) {
+    return match?.loaded !== false;
+}
+
+// The maps an export has clips on, when the catalogue says so.
+function libraryExportMaps(catalogue, exportId) {
+    return catalogue?.paged ? catalogue.exports?.[exportId] ?? [] : [];
+}
+
+function compilationItemWaiting(catalogue, item) {
+    const exportId = item.id.slice(0, item.id.lastIndexOf("/"));
+    return libraryExportMaps(catalogue, exportId).some((map) =>
+        !isLibraryMapLoaded(catalogue.matches.find((match) => match.map === map)));
+}
+
+// Back to the clip objects the full catalogue had. The server writes each export and thrower once and leaves out
+// the open clip's lineup (library_index.py, compact_map).
+function hydrateLibraryMap(match, payload) {
+    const people = payload.people.map(([steamId, player, team]) => ({ steamId, player, team }));
+    const extras = [];
+    const clips = payload.clips.map(({ _e, _t, _o, _d, _l, ...clip }) => {
+        const [exportId, source, base] = payload.exports[_e];
+        clip.video = `${base}/clips/${clip.file}`;
+        clip.exportId = exportId;
+        clip.source = source;
+        clip.calloutOverride ??= null;
+        for (const flag of ["favorite", "watched", "potentialDismissed"]) clip[flag] = clip[flag] === true;
+        if (_t) clip.throwers = _t.map((index) => ({ ...people[index] }));
+        if (_o) {
+            clip.sideOccurrences = _o.map(([index, side, activation]) => {
+                const { steamId, player, team } = people[index];
+                return [steamId, player, team, side, activation];
+            });
+        }
+        if (_l) clip.lineupPending = true;
+        extras.push(_d);
+        return clip;
+    });
+    clips.forEach((clip, index) => {
+        if (extras[index]?.length) clip.duplicates = extras[index].map((other) => compilationClipId(clips[other])).sort();
+    });
+    match.clips = clips;
+    match.loaded = true;
+    linkDuplicates({ matches: [match] });
+    return match;
+}
+
+const libraryMapRequests = new Map();
+
+// Loads a map's clips once; several callers share the same request.
+function loadLibraryMap(match) {
+    if (isLibraryMapLoaded(match)) return Promise.resolve(match);
+    let pending = libraryMapRequests.get(match);
+    if (!pending) {
+        pending = fetch(`/api/library/map?${new URLSearchParams({ map: match.map })}`).then(async (response) => {
+            const payload = await response.json();
+            if (!response.ok) throw new Error(payload.error ?? "Cette carte n’a pas pu être chargée.");
+            if (!isLibraryMapLoaded(match)) hydrateLibraryMap(match, payload);
+            return match;
+        }).finally(() => libraryMapRequests.delete(match));
+        libraryMapRequests.set(match, pending);
+    }
+    return pending;
+}
+
+// Loads the maps of the compilation's items that are not loaded yet. Resolves true when it loaded any.
+async function loadCompilationMaps(catalogue, state) {
+    const maps = new Set();
+    for (const item of state?.items ?? []) {
+        const exportId = item.id.slice(0, item.id.lastIndexOf("/"));
+        for (const map of libraryExportMaps(catalogue, exportId)) maps.add(map);
+    }
+    const missing = catalogue.matches.filter((match) => maps.has(match.map) && !isLibraryMapLoaded(match));
+    await Promise.all(missing.map(loadLibraryMap));
+    return missing.length > 0;
+}
+
+// The lineup (keys, position, angles) of the open clip, asked for when it opens.
+function loadClipLineup(clip) {
+    if (!clip?.lineupPending) return Promise.resolve(clip);
+    clip.lineupRequest ??= fetch(`/api/library/clip?${new URLSearchParams({ exportId: clip.exportId, file: clip.file })}`)
+        .then(async (response) => {
+            const detail = await response.json();
+            if (!response.ok) throw new Error(detail.error ?? "Lineup indisponible.");
+            clip.lineup = detail.lineup;
+            (clip.throws ?? []).forEach((throw_, index) => {
+                if (detail.throws?.[index] != null) throw_.lineup = detail.throws[index];
+            });
+            return clip;
+        })
+        .catch(() => clip)
+        .finally(() => {
+            delete clip.lineupPending;
+            delete clip.lineupRequest;
+        });
+    return clip.lineupRequest;
 }
 
 function hasCompilationClip(state, clip) {

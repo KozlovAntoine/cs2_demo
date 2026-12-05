@@ -6,6 +6,12 @@
       "runtimeExecutable": "python",
       "runtimeArgs": ["utility_app.py", "--port", "38474", "--no-open"],
       "port": 38474
+    },
+    {
+      "name": "utilitaires-cs2-library",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["utility_app.py", "--port", "38491", "--no-open"],
+      "port": 38491
     }
   ]
 }
