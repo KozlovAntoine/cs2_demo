@@ -18,11 +18,17 @@ window.montageStage = (root, montage, url) => {
         parent?.append(element);
         return element;
     };
+    // An animation never lasts more than half of the time its element is shown. A longer one would still run after the
+    // element is hidden: played frame by frame, as in the page, it would bring it back over the next one.
+    const brief = (wanted, from, to) => Math.max(.01, Math.min(wanted, (to - from) / 2));
     const show = (target, from, to, vars = {}) => {
-        timeline.fromTo(target, { opacity: 0, scale: .85, ...vars }, { opacity: 1, scale: 1, duration: .25, ease: "power3.out" }, from);
-        timeline.to(target, { opacity: 0, duration: .15 }, Math.max(from + .26, to - .15));
+        const fadeIn = brief(.25, from, to), fadeOut = brief(.15, from, to);
+        timeline.fromTo(target, { opacity: 0, scale: .85, ...vars }, { opacity: 1, scale: 1, duration: fadeIn, ease: "power3.out" }, from);
+        timeline.to(target, { opacity: 0, duration: fadeOut }, to - fadeOut);
     };
-    const blink = (target, from, to) => timeline.set(target, { opacity: 1 }, from).set(target, { opacity: 0 }, to);
+    // What starts at 0 is drawn at once: a set at 0 only shows once the playhead has moved, so the first frame of the
+    // export and a page that has only been seeked forward would miss it.
+    const blink = (target, from, to) => timeline.set(target, { opacity: 1, immediateRender: from <= 0 }, from).set(target, { opacity: 0 }, to);
     const at = (effect, x = effect.x, y = effect.y) => {
         const place = create("div", "at", root);
         place.style.left = `${x}px`;
@@ -55,7 +61,7 @@ window.montageStage = (root, montage, url) => {
             const tag = create("div", "tag fx", place, effect.text || "…");
             tag.style.background = effect.color || "#ffffff";
             follow(place, effect);
-            timeline.fromTo(tag, { opacity: 0, scale: .6 }, { opacity: 1, scale: 1, duration: .22, ease: "back.out(2.2)" }, effect.start);
+            timeline.fromTo(tag, { opacity: 0, scale: .6 }, { opacity: 1, scale: 1, duration: brief(.22, effect.start, effect.end), ease: "back.out(2.2)" }, effect.start);
             timeline.set(tag, { opacity: 0 }, effect.end);
         },
         badge(effect) {
@@ -64,7 +70,7 @@ window.montageStage = (root, montage, url) => {
         number(effect) {
             const number = create("div", "number fx", at(effect), effect.text || "1");
             number.style.background = effect.color || "#8dd3f3";
-            timeline.fromTo(number, { opacity: 0, scale: .2 }, { opacity: 1, scale: 1, duration: .28, ease: "back.out(3)" }, effect.start);
+            timeline.fromTo(number, { opacity: 0, scale: .2 }, { opacity: 1, scale: 1, duration: brief(.28, effect.start, effect.end), ease: "back.out(3)" }, effect.start);
             timeline.set(number, { opacity: 0 }, effect.end);
         },
         keys(effect) {
@@ -115,13 +121,22 @@ window.montageStage = (root, montage, url) => {
                 show(loupe, effect.start + .1, effect.end);
             }
         },
+        // The follow banner: in the export, its video is laid in the picture, under everything drawn here; the page plays
+        // its preview copy in this place (player.js).
+        banner(effect) {
+            const place = at(effect, 540, effect.y ?? 1420);
+            root.prepend(place);
+            const banner = create("div", "banner fx", place);
+            Object.assign(banner.dataset, { start: effect.start, length: effect.end - effect.start, close: effect.close });
+            blink(banner, effect.start, effect.end);
+        },
         box(effect) {
             const svg = draw("svg", { class: "over fx", viewBox: "0 0 1080 1920" }, root);
             svg.dataset.effect = effect.id;
             const color = effect.color || "#f29423";
             draw("rect", { x: effect.x, y: effect.y, width: effect.w, height: effect.h, rx: 40, fill: effect.fill ? `${color}40` : "none",
                 stroke: color, "stroke-width": 15, "stroke-dasharray": "34 18" }, svg);
-            timeline.to(svg, { opacity: 1, duration: .15 }, effect.start).set(svg, { opacity: 0 }, effect.end);
+            timeline.to(svg, { opacity: 1, duration: brief(.15, effect.start, effect.end) }, effect.start).set(svg, { opacity: 0 }, effect.end);
         },
         zone(effect) {
             const svg = draw("svg", { class: "over fx", viewBox: "0 0 1080 1920" }, root);
@@ -129,7 +144,7 @@ window.montageStage = (root, montage, url) => {
             const color = effect.color || "#8dd3f3";
             draw("polygon", { points: (effect.points || []).map((point) => point.join(",")).join(" "), fill: `${color}80`,
                 stroke: color, "stroke-width": 7, "stroke-linejoin": "round" }, svg);
-            timeline.to(svg, { opacity: 1, duration: .25 }, effect.start).set(svg, { opacity: 0 }, effect.end);
+            timeline.to(svg, { opacity: 1, duration: brief(.25, effect.start, effect.end) }, effect.start).set(svg, { opacity: 0 }, effect.end);
         },
         path(effect) {
             const points = effect.points || [];
@@ -160,7 +175,8 @@ window.montageStage = (root, montage, url) => {
             const [x, y] = points[points.length - 1];
             const label = create("div", "tag fx", at(effect, Math.max(190, Math.min(890, x)), y + 62), effect.text);
             label.style.background = color;
-            timeline.fromTo(label, { opacity: 0, scale: .3 }, { opacity: 1, scale: 1, duration: .34, ease: "back.out(2.4)" }, effect.start + duration + .05);
+            const shown = effect.start + duration + .05;
+            timeline.fromTo(label, { opacity: 0, scale: .3 }, { opacity: 1, scale: 1, duration: brief(.34, shown, effect.end), ease: "back.out(2.4)" }, shown);
             timeline.set(label, { opacity: 0 }, effect.end);
         },
         radar(effect) {
@@ -220,8 +236,10 @@ window.montageStage = (root, montage, url) => {
     for (const caption of montage.captions) {
         const element = create("div", "cap", root);
         element.dataset.caption = caption.shot;
-        if (caption.from > 0) timeline.fromTo(element, { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: .18, ease: "power2.out" }, caption.from);
-        else timeline.set(element, { opacity: 1 }, 0);
+        if (caption.from > 0) {
+            timeline.fromTo(element, { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: brief(.18, caption.from, caption.to), ease: "power2.out" }, caption.from);
+        }
+        else timeline.set(element, { opacity: 1, immediateRender: true }, 0);
         timeline.set(element, { opacity: 0 }, caption.to);
         for (const [word, accent, time] of caption.words) {
             timeline.to(create("span", "", element, word), { color: accent ? "#8dd3f3" : "#ffffff", duration: .1 }, Math.max(0, time));

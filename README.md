@@ -117,7 +117,7 @@ La page **Montages** crée des vidéos 9:16 avec une voix off, des sous-titres e
 3. **Texte** : une phrase fait un plan. Clique sur un mot pour le colorer, ou entre deux mots pour couper le sous-titre.
 4. **Voix** : clique sur « Générer la voix » : VoiceStudio la lit sur ton PC (il démarre tout seul s’il est fermé) et remplace l’ancienne. Ou dépose ton propre `.mp3`. Si tu changes un texte, une alerte te dit de régénérer. Chaque mot est retrouvé sur ton PC, et les plans se calent dessus.
 5. **Images** : choisis la prise, glisse l’image pour la cadrer, règle le ralenti et le zoom. **Figer ici**, sous l’aperçu, arrête l’image pendant que la voix finit sa phrase et met la suite dans un nouveau plan.
-6. **Effets** : ajoute une mini-carte, des pointillés, des touches, une loupe… puis glisse-les sur l’image.
+6. **Effets** : ajoute une mini-carte, des pointillés, des touches, une loupe… puis glisse-les sur l’image. Le « Bandeau Follow » des compilations s’ajoute aussi comme effet : il dure 5 s ou moins (curseur **Durée**), sans le son, même sur les plans suivants, et se glisse en hauteur.
 7. **Export** : la vidéo est prête en 2 minutes environ, avec un texte par plateforme.
 
 Tout est enregistré au fur et à mesure dans `exports/montages/`, et **Ctrl+Z** annule. **Enregistrer comme modèle** garde un montage comme point de départ. Dans **Retours**, clique sur un élément et écris ton commentaire : **Copier** prépare la liste à coller dans le chat de Claude. Le skill `.claude/skills/montage` et `montage_tool.py` lui permettent de modifier le même montage.

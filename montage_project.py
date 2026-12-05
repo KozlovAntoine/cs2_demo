@@ -13,6 +13,8 @@ A shot: {id, text, voice, seconds, after, volume, clips, effects}
   its moment "at" as that word is said. keys are the centre of the frame along the video: [time, x, y];
 - effects: {id, name, type, from, to, …}, "from" and "to" being {"word": n} or {"t": seconds in the shot}.
   "to" may be in a later shot, {"shot": id, …}, and lasts until the end of that shot without a word or t.
+  The follow banner ("banner") has no "to": its video plays from "from", over the next shots, at the height y. With
+  "seconds", it lasts that long: it closes earlier.
 
 The page, the export and montage_tool.py all read the same plan(), so they show the same thing.
 """
@@ -24,9 +26,15 @@ from datetime import datetime
 from difflib import SequenceMatcher
 from pathlib import Path
 
+from follow_banner import DURATION as BANNER_SECONDS, LEAVE as BANNER_LEAVE
+
 FOLDER = "montages"
 PROJECT_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,60}")
-FILE_NAME = re.compile(r"[\w-][\w .@-]{0,120}\.(mp4|png|jpg|wav|json|ttf)")
+FILE_NAME = re.compile(r"[\w-][\w .@-]{0,120}\.(mp4|webm|png|jpg|wav|json|ttf)")
+# The follow banner of the compilations (follow_banner.py), without its voice: its preview copy in the page.
+BANNER_PREVIEW, BANNER_Y = "follow-banner.webm", 1420
+# A shorter banner keeps its button clicked (follow_banner.CLICK) before it closes.
+BANNER_SHORTEST = 2.6
 WIDTH, HEIGHT = 1080, 1920
 COLORS = ("#f29423", "#8dd3f3", "#7fe08a")
 # Around the words of a shot: before the first one, after the last one, and at the end of the video.
@@ -262,8 +270,8 @@ def extend_effects(effects, shots, places):
     order = [shot["id"] for shot in shots]
     for effect in effects:
         until = effect.get("to") or {}
-        # The magnifier of an aim effect shows the picture of its own shot.
-        if effect["type"] == "aim" or until.get("shot") not in places or order.index(until["shot"]) <= order.index(effect["shot"]):
+        # The magnifier of an aim effect shows the picture of its own shot; the banner lasts as long as its video.
+        if effect["type"] in ("aim", "banner") or until.get("shot") not in places or order.index(until["shot"]) <= order.index(effect["shot"]):
             continue
         at, times, lead, duration = places[until["shot"]]
         end = min(duration, moment({**until, "t": until.get("t", duration)}, times, lead, duration, duration))
@@ -428,7 +436,12 @@ def plan(project):
             end = min(duration, moment(None if until.get("shot") else until, times, lead, duration, duration))
             entry = {**effect, "shot": shot["id"], "tag": f"{shot['id']} / {effect['name']}",
                      "start": round(at + start, 3), "end": round(at + max(end, start + 0.2), 3)}
-            if effect["type"] == "radar":
+            if effect["type"] == "banner":
+                length = max(BANNER_SHORTEST, min(BANNER_SECONDS, float(effect.get("seconds") or BANNER_SECONDS)))
+                # Its video plays up to the moment it has to close, then jumps to its closing.
+                entry.update(x=WIDTH // 2, y=effect.get("y", BANNER_Y), end=round(at + start + length, 3),
+                             close=round(BANNER_SECONDS - BANNER_LEAVE, 3))
+            elif effect["type"] == "radar":
                 entry["radar"] = radar_points(project, effect)
             elif effect["type"] == "steps" and len(effect.get("labels") or []) == len(project["throws"]):
                 entry["colors"] = [throw.get("color") for throw in project["throws"]]
@@ -438,7 +451,7 @@ def plan(project):
                 if film := entry.get("film"):
                     film.update(start=round(at + film["start"], 4), end=round(at + film["end"], 4))
             effects.append(entry)
-            if end <= start and not until.get("shot"):
+            if end <= start and not until.get("shot") and effect["type"] != "banner":
                 note(shot, f"« {effect['name']} » finit avant de commencer")
         if not clips:
             note(shot, "aucune image", "error")

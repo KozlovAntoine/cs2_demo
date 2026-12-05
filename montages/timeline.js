@@ -2,7 +2,7 @@
 // The timeline: the shots, the words of the voice and the effects, all moved with the mouse.
 const timeline = { scale: 48 };
 const EFFECT_COLORS = { radar: "#8dd3f3", path: "#ffffff", badge: "#8dd3f3", tag: "#ffffff", keys: "#f4f6f8", steps: "#7fe08a",
-    aim: "#8dd3f3", box: "#f29423", zone: "#8dd3f3", number: "#8dd3f3" };
+    aim: "#8dd3f3", box: "#f29423", zone: "#8dd3f3", number: "#8dd3f3", banner: "#f7df88" };
 const LANE = 20;
 
 function timeBlock(className, start, length, ...content) {
@@ -210,7 +210,8 @@ function continueEffects(project, first, second, cut, moved) {
 
 function resizeEffect(event, element, effect) {
     const box = element.getBoundingClientRect(), { scale } = timeline, edge = Math.min(8, box.width / 4);
-    const side = event.clientX < box.left + edge ? "from" : event.clientX > box.right - edge ? "to" : "both";
+    // The banner keeps the length of its video: it only moves.
+    const side = effect.type === "banner" ? "both" : event.clientX < box.left + edge ? "from" : event.clientX > box.right - edge ? "to" : "both";
     const shot = plannedShot(effect.shot);
     dragPointer(event, (dx) => {
         if (side !== "to") element.style.left = `${effect.start * scale + dx}px`;
@@ -229,7 +230,7 @@ function resizeEffect(event, element, effect) {
             const [from, to] = [shot, home].map(({ id }) => project.shots.find((item) => item.id === id));
             const target = from.effects.find((item) => item.id === effect.id);
             if (side !== "to") target.from = anchorAt(home, Math.max(home.start, start));
-            if (side !== "from" || home !== shot) setEnd(target, endAt(home, effect.end + (side === "from" ? 0 : seconds), effect.type));
+            if (effect.type !== "banner" && (side !== "from" || home !== shot)) setEnd(target, endAt(home, effect.end + (side === "from" ? 0 : seconds), effect.type));
             if (home === shot) return;
             from.effects.splice(from.effects.indexOf(target), 1);
             target.name = freeName(to, target.name);

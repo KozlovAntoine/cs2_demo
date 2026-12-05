@@ -6,7 +6,7 @@ const SWATCHES = ["#f29423", "#8dd3f3", "#7fe08a", "#ffffff", "#e5484d"];
 const EFFECTS = {
     radar: ["Mini-carte", "mini-carte"], path: ["Pointillés + badge", "trajet"], badge: ["Badge", "badge"], keys: ["Touches", "touches"],
     tag: ["Étiquette ou nom", "etiquette"], aim: ["Cercle et loupe sur le viseur", "viseur"], box: ["Cadre", "cadre"], zone: ["Zone colorée", "zone"],
-    number: ["Numéro", "numero"], steps: ["Étapes 1, 2, 3", "etapes"],
+    number: ["Numéro", "numero"], steps: ["Étapes 1, 2, 3", "etapes"], banner: ["Bandeau Follow", "bandeau"],
 };
 const feedback = { picking: false, draft: null };
 
@@ -348,7 +348,7 @@ function addEffect(type) {
         tag: { x: 540, y: 1240, text: item?.label || "Smoke", color: item?.color ?? "#ffffff" }, aim: { x: 540, y: 960, loupe: true },
         box: { x: 340, y: 700, w: 400, h: 500, color: "#f29423" }, zone: { points: [], color: "#8dd3f3" },
         number: { x: 540, y: 960, text: String(1 + shot.effects.filter((effect) => effect.type === "number").length), color: "#8dd3f3" },
-        steps: { labels: ["", "", ""], active: 0 },
+        steps: { labels: ["", "", ""], active: 0 }, banner: { y: 1420 },
     }[type];
     const local = player.time - planned.start;
     changeShot(shot.id, (target) => target.effects.push({ id, type, name, ...details, from: local > .25 ? anchorAt(planned, player.time) : { t: 0 } }));
@@ -419,7 +419,10 @@ function effectFields(effect, planned) {
     }[effect.type]?.() ?? [];
     return node("div", { class: "mtg-item selected" }, node("b", {}, `${planned.id} / ${effect.name}`), ...own.filter(Boolean),
         ["tag", "number", "box", "zone", "path"].includes(effect.type) && colors(effect.color, (color) => edit((target) => { target.color = color; })),
-        moments("from", "Apparaît", "Au début"), moments("to", "Disparaît", "À la fin du plan"),
+        moments("from", "Apparaît", "Au début"),
+        effect.type === "banner" ? [field("Durée", slider(`${effect.id}-seconds`, effect.seconds ?? 5, [2.6, 5, .1], " s", (value) => edit((target) => { target.seconds = value; }, "seconds"))),
+            help("Sans le son, même sur les plans suivants. Plus court, il se ferme plus tôt. Glisse-le en hauteur sur l’image.")]
+            : moments("to", "Disparaît", "À la fin du plan"),
         button("Supprimer l’effet", () => removeEffect(effect.id), "delete-clip mtg-small"));
 }
 

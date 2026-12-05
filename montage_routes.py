@@ -9,9 +9,10 @@ from clip_library import library_catalogue
 from clip_thumbnails import THUMBNAIL_FOLDER
 from explorer_window import show_in_explorer
 from montage_capture import callout, film, key_names, set_throw, throw_entry
-from montage_project import (StaleProject, create_project, delete_project, feedback_text, list_projects, parse_text, plan, posts,
-                             project_file, project_folder, read_project, script, spoken, write_project)
-from montage_render import FONT, GSAP, export_montage, still
+from montage_project import (BANNER_PREVIEW, StaleProject, create_project, delete_project, feedback_text, list_projects,
+                             parse_text, plan, posts, project_file, project_folder, read_project, script, spoken,
+                             write_project)
+from montage_render import FONT, GSAP, banner_preview, export_montage, still
 from montage_voice import guide_voice, import_voice
 from utility_combos import is_combo
 from utility_video import find_csdm
@@ -81,6 +82,8 @@ def get(handler, app, path, query):
         file = project_file(app.output, project_id, name)
         if name.startswith("stills/") and not file.is_file():
             still(project_folder(app.output, project_id), read_project(app.output, project_id), file.name)
+        elif name == f"media/{BANNER_PREVIEW}":
+            banner_preview(project_folder(app.output, project_id))
         if not file.is_file():
             return False
         handler.send_file(file)

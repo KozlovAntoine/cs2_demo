@@ -15,7 +15,8 @@ from pathlib import Path
 from uuid import uuid4
 
 from compilation_video import ffmpeg_tools
-from montage_project import (HEIGHT, LOUPE_COLUMNS, WIDTH, corner, panel_size, plan, project_folder, read_project, save_version, slug, source_time,
+from follow_banner import DURATION as BANNER_SECONDS, STRIP_HEIGHT as BANNER_HEIGHT, banner_file
+from montage_project import (BANNER_PREVIEW, HEIGHT, LOUPE_COLUMNS, WIDTH, corner, panel_size, plan, project_folder, read_project, save_version, slug, source_time,
                              write_project)
 from utility_video import run
 
@@ -94,6 +95,18 @@ def still(folder, project, name):
     return file
 
 
+def banner_preview(folder):
+    """The follow banner as the page plays it: a WebM that keeps its transparency. Made once per montage."""
+    file = folder / "media" / BANNER_PREVIEW
+    if not file.is_file():
+        file.parent.mkdir(parents=True, exist_ok=True)
+        ready = file.with_name(f"{uuid4().hex}.webm")
+        run([ffmpeg_tools()[0], "-v", "error", "-y", "-i", banner_file(ffmpeg_tools()[0]), "-an", "-c:v", "libvpx-vp9",
+             "-pix_fmt", "yuva420p", "-b:v", "0", "-crf", "30", "-auto-alt-ref", "0", ready], capture_output=True)
+        ready.replace(file)
+    return file
+
+
 def keyed(keys, axis, offset):
     """The FFmpeg expression of a corner of the frame, moving from key to key. The video starts at offset."""
     if len(keys) == 1:
@@ -137,12 +150,24 @@ def base_video(folder, timeline, target):
         count += len(shot["clips"])
     total = len(timeline["shots"])
     graph.append("".join(f"[v{index}][a{index}]" for index in range(total)) + f"concat=n={total}:v=1:a=1[joined][game]")
-    graph.append(f"[joined]{LOOK},format=yuv420p[v]")
+    # The follow banners, over the graded picture, as in the compilations; their voice is left out.
+    banners = [effect for effect in timeline["effects"] if effect["type"] == "banner" and effect["start"] < timeline["total"]]
+    graph.append(f"[joined]{LOOK}[b0]")
+    for index, banner in enumerate(banners):
+        opened, close = banner["end"] - banner["start"] - banner["close"], banner["close"]
+        graph.append(f"[{count + len(timeline['voices']) + index}:v]split[open{index}][shut{index}]")
+        graph.append(f"[open{index}]trim=end={opened:.4f},setpts=PTS-STARTPTS[opening{index}]")
+        graph.append(f"[shut{index}]trim=start={BANNER_SECONDS - close:.4f},setpts=PTS-STARTPTS[closing{index}]")
+        graph.append(f"[opening{index}][closing{index}]concat=n=2:v=1:a=0,setpts=PTS-STARTPTS+{banner['start']:.4f}/TB[banner{index}]")
+        graph.append(f"[b{index}][banner{index}]overlay=0:{round(banner['y'] - BANNER_HEIGHT / 2)}:eof_action=pass[b{index + 1}]")
+    graph.append(f"[b{len(banners)}]format=yuv420p[v]")
     for index, voice in enumerate(timeline["voices"]):
         inputs += ["-ss", f"{voice['from']:.4f}", "-t", f"{voice['length']:.4f}", "-i", folder / "voice" / voice["file"]]
         graph.append(f"[{count + index}:a]aresample=48000,aformat=channel_layouts=stereo,afade=t=in:d=0.015,"
                      f"afade=t=out:st={max(0, voice['length'] - 0.05):.3f}:d=0.05,adelay={round(voice['at'] * 1000)}:all=1[w{index}]")
     spoken = len(timeline["voices"])
+    for banner in banners:
+        inputs += ["-i", banner_file(ffmpeg)]
     graph.append("[game]" + "".join(f"[w{index}]" for index in range(spoken))
                  + f"amix=inputs={spoken + 1}:duration=first:normalize=0,alimiter=limit=0.85:level=0[a]")
     script = target.with_suffix(".txt")

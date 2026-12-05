@@ -177,7 +177,9 @@ function refresh() {
         if (shot) player.time = shot.start + .01;
         editor.seekTo = null;
     }
+    // A change made during the playback is drawn once it stops (pause): until then the stage would show the old one.
     if (!player.playing) drawStage();
+    else player.outdated = true;
     if (pointer.down) {
         pointer.waiting = true;
         return;

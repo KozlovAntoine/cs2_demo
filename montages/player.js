@@ -8,7 +8,8 @@ const HIDDEN_AREAS = {
     youtube: [[0, 0, 1080, 140], [0, 1600, 1080, 1920], [920, 880, 1080, 1600]],
 };
 // Where an effect without a place is drawn: the same as in stage.js.
-const DEFAULT_PLACES = { badge: [540, 1510], keys: [540, 1510], steps: [540, 192] };
+const DEFAULT_PLACES = { badge: [540, 1510], keys: [540, 1510], steps: [540, 192], banner: [540, 1420] };
+const BANNER_PREVIEW = "follow-banner.webm";
 const player = { time: 0, playing: false, loop: false, context: null, buffers: new Map(), sources: [], videos: new Map(), stage: null, drawing: null, scale: 1 };
 
 const fileUrl = (kind, file) => `/montages/files/${editor.project.id}/${kind}/${encodeURIComponent(file)}`;
@@ -84,6 +85,29 @@ function showPictures() {
         if (Math.abs(video.currentTime - clip.in) > .02 && !video.seeking) video.currentTime = clip.in;
     });
     forgetPictures(used);
+    playBanners();
+}
+
+// The follow banners play their video in their place on the stage, at the time of the montage.
+function playBanners() {
+    for (const banner of $("stage").querySelectorAll(".banner")) {
+        const video = banner.querySelector("video") ?? banner.appendChild(node("video", { src: fileUrl("media", BANNER_PREVIEW),
+            preload: "auto", playsInline: true, muted: true }));
+        // A shorter banner jumps to the closing of its video (montage_project.py).
+        const length = Number(banner.dataset.length), close = Number(banner.dataset.close), elapsed = player.time - Number(banner.dataset.start);
+        const local = elapsed > length - close ? (video.duration || 5) - length + elapsed : elapsed;
+        if (elapsed < 0 || elapsed >= length) {
+            if (!video.paused) video.pause();
+        } else if (player.playing) {
+            if (video.paused) {
+                video.currentTime = local;
+                video.play().catch(() => {});
+            } else if (Math.abs(video.currentTime - local) > .12 && !video.seeking) video.currentTime = local;
+        } else {
+            if (!video.paused) video.pause();
+            if (Math.abs(video.currentTime - local) > .012 && !video.seeking) video.currentTime = local;
+        }
+    }
 }
 
 function seek(time, follow = true) {
@@ -132,6 +156,10 @@ async function play() {
         const time = player.context.currentTime - origin;
         if (time >= editor.plan.total && player.loop) {
             stopVoice();
+            if (player.outdated) {
+                player.outdated = false;
+                drawStage();
+            }
             seek(0);
             origin = await playVoice();
         } else if (time >= editor.plan.total) {
@@ -154,6 +182,10 @@ function pause() {
     player.playing = false;
     stopVoice();
     $("play").textContent = "▶ Lire";
+    if (player.outdated) {
+        player.outdated = false;
+        drawStage();
+    }
     showPictures();
     selectShot(shotAt(player.time)?.id);
 }
@@ -253,6 +285,8 @@ function moveEffect(event, effect) {
                 // It follows the player: only its place at this moment changes.
                 const place = keyedPlace(target.keys, local).map(Math.round);
                 target.keys = [...target.keys.filter((key) => Math.abs(key[0] - local) > .04), [local, place[0] + x, place[1] + y]].sort((a, b) => a[0] - b[0]);
+            } else if (target.type === "banner") {
+                target.y = (target.y ?? DEFAULT_PLACES.banner[1]) + y;
             } else {
                 const [left, top] = DEFAULT_PLACES[target.type] ?? [540, 960];
                 target.x = (target.x ?? left) + x;
